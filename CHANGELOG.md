@@ -55,6 +55,16 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   fetched when it is inserted or moved: `insertAdjacentHTML` used to load one,
   where a browser never runs a script created by the fragment parser.
 
+- **The JS memory guard no longer interrupts healthy renders because of
+  garbage.** It read a heap gauge that counts objects not yet swept, and a
+  long-running server, whose GC soft limit is twice the guard's, carries enough
+  garbage to cross the guard's threshold. Renders were then interrupted with "JS
+  memory limit exceeded" (seen on `material-angular` and `owid-life-expectancy`
+  in a long corpus comparison). The guard now forces a collection when the
+  gauge crosses the threshold, at most once per quarter second for the whole
+  process, and interrupts only if the heap is still over it (ADR 0003
+  amendment).
+
 ## v0.26.0 — 2026-11-28
 
 ### Security
