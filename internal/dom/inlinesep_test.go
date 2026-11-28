@@ -40,6 +40,7 @@ func TestSeparateInlineSiblings(t *testing.T) {
 		{"nested", `<div><span><b>GitHub stars</b></span><span><b>234 contributors</b></span></div>`, "GitHub stars 234 contributors"},
 
 		{"table cells, even digits", `<table><tr><td>12</td><td>34</td><th>x</th></tr></table>`, "12 34 x"},
+		{"adjacent buttons, even digits", `<div><button><span>19.1.9</span></button><button><span>19.1.10</span></button></div>`, "19.1.9 19.1.10"},
 
 		// A list inside a link or heading: the converter renders it as spans.
 		{"list inside a link", `<a href="/a"><span>Read more...</span><ul><li><span>ai</span></li><li><span>python</span></li></ul></a>`, "Read more... ai python"},

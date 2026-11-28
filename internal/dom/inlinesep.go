@@ -29,9 +29,9 @@ import (
 //     are the tokens of one expression;
 //   - not across a boundary where either side is CJK or Thai text, which is
 //     written without spaces;
-//   - table cells are the exception to all of the below: touching cells are always
-//     separated, since a table the Markdown renderer declines is written cell
-//     after cell;
+//   - table cells and buttons are the exception to all of the below: touching
+//     cells are always separated, since a table the Markdown renderer declines
+//     is written cell after cell, and touching buttons are separate controls;
 //   - not digit-to-digit (a number rendered digit group by digit group), not
 //     before closing or after opening punctuation, and not after a lone letter
 //     (a drop cap, or a word animated letter by letter).
@@ -78,8 +78,10 @@ func separateInline(n *html.Node, flattened bool) {
 		}
 		if prev != nil {
 			last, _ := lastTextRune(prev)
-			// Table cells are always separate pieces, whatever they hold.
-			cells := isCell(prev) && isCell(c)
+			// Table cells are always separate pieces, whatever they hold, and
+			// so are buttons: a control is never one digit group of a number
+			// ("19.1.9" and "19.1.10" on two version-bar buttons).
+			cells := isCell(prev) && isCell(c) || isButton(prev) && isButton(c)
 			if cells || (needsSpace(last, first) && !loneLetter(prev)) {
 				n.InsertBefore(&html.Node{Type: html.TextNode, Data: " "}, c)
 			}
@@ -169,6 +171,10 @@ func flattensLists(n *html.Node) bool {
 
 func isList(n *html.Node) bool {
 	return n.Namespace == "" && (n.Data == "ul" || n.Data == "ol" || n.Data == "li")
+}
+
+func isButton(n *html.Node) bool {
+	return n.Namespace == "" && n.Data == "button"
 }
 
 func isCell(n *html.Node) bool {

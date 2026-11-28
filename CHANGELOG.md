@@ -95,6 +95,12 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   before inserting them, and an element that was not yet upgraded lost the
   value. Together with the listener fix this is `caniuse-grid` 0.739 → 0.959:
   the usage panel and the numbered notes now render.
+- **Touching buttons whose labels were numbers ran together.** Inline
+  separation never puts a space between two digits (a number can be rendered
+  one digit group at a time), so a row of version buttons read
+  "19.1.919.1.1019.2.0". Adjacent buttons are now always separated, as table
+  cells already were: a control is never part of another control's number
+  (`bundlephobia-react` 0.709 → 0.880).
 
 ## v0.27.0 — 2026-11-28
 
