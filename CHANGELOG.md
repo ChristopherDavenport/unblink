@@ -71,6 +71,17 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   what page code reads: cookie rules are enforced behind the engine's own
   setter. `document.location` and `location.href` stay non-configurable
   (`[LegacyUnforgeable]`), so a navigation through them is always reported.
+- **`IntersectionObserver` had no `root`, `rootMargin` or `thresholds`.** Hooks
+  such as usehooks-ts' `useIntersectionObserver` count an entry as visible only
+  when its ratio reaches one of `observer.thresholds`, so with the attribute
+  missing nothing ever counted as visible and content behind it never mounted.
+  The three attributes now reflect the constructor's options as in a browser,
+  with the same `RangeError` and `SyntaxError` for invalid ones. Every observed
+  element is still reported fully visible, since there is no layout. Lazy
+  widgets below the fold therefore start too: on `tagesschau` the video
+  players now add their durations (0.973 → 0.952, still a pass).
+  `owid-life-expectancy` needs this and a non-zero element size as well, so
+  its score is unchanged (0.252).
 
 ## v0.27.0 — 2026-11-28
 

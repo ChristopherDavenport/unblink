@@ -792,8 +792,32 @@ const preludeJS = `
   function ioEntry(t, on) {
     return { isIntersecting: on, intersectionRatio: on ? 1 : 0, target: t, boundingClientRect: zeroRect(), intersectionRect: zeroRect(), rootBounds: zeroRect(), time: 0 };
   }
-  window.IntersectionObserver = function (cb) {
+  // The observer's options as a browser exposes them: hooks such as usehooks-ts'
+  // useIntersectionObserver count an entry as visible only when
+  // intersectionRatio >= one of observer.thresholds, and read nothing at all
+  // while thresholds was undefined (owid's charts never mounted).
+  function ioThresholds(t) {
+    var list = t === undefined ? [0] : (Array.isArray(t) ? t : [t]).map(Number);
+    list.forEach(function (v) { if (!(v >= 0 && v <= 1)) throw new RangeError("Failed to construct 'IntersectionObserver': Threshold values must be numbers between 0 and 1"); });
+    if (!list.length) list = [0];
+    return Object.freeze(list.slice().sort(function (a, b) { return a - b; }));
+  }
+  function ioRootMargin(m) {
+    if (m === undefined) return '0px 0px 0px 0px';
+    var parts = String(m).trim().split(/\s+/).filter(Boolean).map(function (p) { return p === '0' ? '0px' : p; });
+    if (!parts.length) parts = ['0px'];
+    if (parts.length > 4 || !parts.every(function (p) { return /^[-+]?(\d+\.?\d*|\.\d+)(px|%)$/.test(p); })) {
+      throw new SyntaxError("Failed to construct 'IntersectionObserver': rootMargin must be specified in pixels or percent.");
+    }
+    var t = parts[0], r = parts[1] || t, b = parts[2] || t, l = parts[3] || r;
+    return [t, r, b, l].join(' ');
+  }
+  window.IntersectionObserver = function (cb, opts) {
+    opts = opts || {};
     var self = this, targets = this._t = [];
+    this.root = opts.root || null;
+    this.rootMargin = ioRootMargin(opts.rootMargin);
+    this.thresholds = ioThresholds(opts.threshold);
     function notify(on) {
       var live = targets.filter(function (t) { return t.isConnected !== false; });
       if (live.length) cb(live.map(function (t) { return ioEntry(t, on); }), self);
