@@ -67,8 +67,8 @@ func (d *pageDebug) report(w io.Writer, r pageResult, o *oracle) {
 	}
 	fmt.Fprintf(w, "extracted: %d links, %d forms, %d controls (oracle %d / %d / %d)\n",
 		r.Links, r.Forms, r.Controls, r.OracleLinks, r.OracleForms, r.OracleCtrls)
-	fmt.Fprintf(w, "render: framework %q, budget hit %v, dom busy %v, net pending %d, failed %d, denied %d, pipeline error %q\n",
-		r.Framework, r.RenderBudgetHit, r.DOMBusy, r.NetPending, r.NetFailed, r.NetDenied, r.PipelineErr)
+	fmt.Fprintf(w, "render: framework %q, budget hit %v, discarded %v, dom busy %v, net pending %d, failed %d, denied %d, pipeline error %q\n",
+		r.Framework, r.RenderBudgetHit, r.RenderDiscarded, r.DOMBusy, r.NetPending, r.NetFailed, r.NetDenied, r.PipelineErr)
 	rs := r.Replay
 	fmt.Fprintf(w, "replay: %d requests — %d exact, %d cache-bust, %d path, %d failed at capture, %d no body at capture, %d unmatched; %d non-http\n",
 		rs.Requests, rs.Exact, rs.CacheBust, rs.PathOnly, rs.CaptureFailed, rs.CaptureNoBody, rs.Unmatched, rs.NonHTTP)

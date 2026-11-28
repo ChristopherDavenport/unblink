@@ -81,10 +81,14 @@ type pageResult struct {
 	JSErrors        []string `json:"js_errors,omitempty"`
 	ConsoleErrors   []string `json:"console_errors,omitempty"`
 	RenderBudgetHit bool     `json:"render_budget_hit,omitempty"`
-	DOMBusy         bool     `json:"dom_busy,omitempty"`
-	NetPending      int      `json:"net_pending,omitempty"`
-	NetFailed       int      `json:"net_failed,omitempty"`
-	NetDenied       int      `json:"net_denied,omitempty"`
+	// RenderDiscarded: the render-collapse guard (ADR 0023) threw the rendered
+	// tree away and the output is the server HTML, so a script error the page
+	// swallowed (an error boundary) can sit behind a score equal to static.
+	RenderDiscarded bool `json:"render_discarded,omitempty"`
+	DOMBusy         bool `json:"dom_busy,omitempty"`
+	NetPending      int  `json:"net_pending,omitempty"`
+	NetFailed       int  `json:"net_failed,omitempty"`
+	NetDenied       int  `json:"net_denied,omitempty"`
 
 	Replay      replayStats `json:"replay"`
 	Spread      *runSpread  `json:"spread,omitempty"` // set under CORPUS_REPEAT
@@ -310,7 +314,7 @@ func runPage(ctx context.Context, p manifestPage, dir string) (res pageResult) {
 		dbg.text("full.md", full)
 		dbg.text("missing.txt", strings.Join(missingShingles(want, got, 2000), "\n"))
 		res.Framework, res.JSErrors = rr.Framework, rr.JSErrors
-		res.RenderBudgetHit, res.DOMBusy = rr.RenderBudgetHit, rr.DOMBusy
+		res.RenderBudgetHit, res.DOMBusy, res.RenderDiscarded = rr.RenderBudgetHit, rr.DOMBusy, rr.RenderDiscarded
 		res.NetPending, res.NetFailed, res.NetDenied = rr.NetPending, rr.NetFailed, rr.NetDenied
 		res.TimersPend = rr.TimersPending
 		if t := rr.RenderTiming; t != nil {

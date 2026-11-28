@@ -274,6 +274,9 @@ func writeScorecard(w io.Writer, rep report) {
 		if r.RenderBudgetHit {
 			notes = append(notes, "render budget hit")
 		}
+		if r.RenderDiscarded {
+			notes = append(notes, "render discarded: the output is the server HTML (ADR 0023)")
+		}
 		if r.NetPending > 0 {
 			notes = append(notes, fmt.Sprintf("%d requests pending at snapshot", r.NetPending))
 		}

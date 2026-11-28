@@ -170,6 +170,11 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   0.709 → 0.988, `redoc-demo` and `htmx-home` to 1.000, `github-repo` 0.695 →
   0.774). Corpus numbers from before this change are not comparable with
   later ones.
+- **The corpus report shows when a render was discarded.** A page whose
+  render the collapse guard threw away (ADR 0023) scores the same as
+  `render=false`. Nothing said so: `dw-persian`'s error boundary swallowed its
+  script error. `render_discarded` is now in each page's JSON, on the
+  `CORPUS_DEBUG` render line, and in the notes under a low-scoring page.
 
 ## v0.27.0 — 2026-11-28
 
