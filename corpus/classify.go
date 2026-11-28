@@ -16,7 +16,7 @@ import (
 const (
 	bucketPass         = "pass"
 	bucketGap          = "a" // engine diverged from Chromium with no known excuse: candidate in-scope gap
-	bucketByDesign     = "b" // a declared non-goal API was hit (Workers, WebSocket, canvas, IndexedDB, cross-document)
+	bucketByDesign     = "b" // a declared non-goal API was hit (Workers, WebSocket, canvas, WebAssembly, IndexedDB, cross-document)
 	bucketCeiling      = "c" // the engine rejected script syntax Chromium ran
 	bucketHarness      = "d" // the comparison itself is unsound for this page
 	bucketUnclassified = "unclassified"
@@ -38,7 +38,7 @@ var (
 	// (docs/architecture.md, "permanent non-goals").
 	nonGoalRE = regexp.MustCompile(`\b(Worker|SharedWorker|ServiceWorker|serviceWorker|WebSocket|OffscreenCanvas|` +
 		`WebGLRenderingContext|WebGL2RenderingContext|getContext|indexedDB|IDBKeyRange|importScripts|` +
-		`contentWindow|contentDocument)\b`)
+		`contentWindow|contentDocument|WebAssembly)\b`)
 )
 
 // classifyInput is everything bucketing may look at.

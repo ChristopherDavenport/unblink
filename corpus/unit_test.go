@@ -250,6 +250,7 @@ func TestClassify(t *testing.T) {
 		}), bucketHarness},
 		{"syntax", with(func(in *classifyInput) { in.Errors = []string{"TypeError: a", "SyntaxError: Unexpected token at 3:1"} }), bucketCeiling},
 		{"non-goal", with(func(in *classifyInput) { in.Errors = []string{"ReferenceError: WebSocket is not defined"} }), bucketByDesign},
+		{"non-goal wasm", with(func(in *classifyInput) { in.Errors = []string{"Error: WebAssembly is not defined"} }), bucketByDesign},
 		{"engine gap", with(func(in *classifyInput) { in.Errors = []string{"TypeError: el.animate is not a function"} }), bucketGap},
 		{"shared with chromium", with(func(in *classifyInput) {
 			in.Errors = []string{"TypeError: Cannot read properties of null (reading 'x')"}
@@ -619,6 +620,32 @@ func TestStripMarkdownPlaceholdersAndListNumbers(t *testing.T) {
 	} {
 		if got := strings.Join(tokenize(stripMarkdown(c.md)), " "); got != c.want {
 			t.Errorf("stripMarkdown(%q) tokens = %q, want %q", c.md, got, c.want)
+		}
+	}
+}
+
+// TestMissKind: error reporters, GA4's www.google.com collector and the
+// browser's opensearch fetch cannot change a page, so losing them must not
+// excuse a low score into bucket d. Content on www.google.com still counts.
+func TestMissKind(t *testing.T) {
+	for _, c := range []struct{ method, url, dest, want string }{
+		{"POST", "https://capture.trackjs.com/capture?token=x", "empty", kindAnalytics},
+		{"POST", "https://sessions.bugsnag.com/", "empty", kindAnalytics},
+		{"POST", "https://www.google.com/g/collect?v=2&tid=G-X", "empty", kindAnalytics},
+		{"GET", "https://google.com/ccm/collect?en=page_view", "empty", kindAnalytics},
+		{"GET", "https://www.google.com/pagead/1p-user-list/1/?x", "image", kindAnalytics},
+		{"GET", "https://crates.io/opensearch.xml", "empty", kindManifest},
+		{"GET", "https://www.google.com/recaptcha/api.js", "script", kindScript},
+		{"GET", "https://www.google.com/complete/search?q=x", "empty", kindFetch},
+		{"GET", "https://notgoogle.com/g/collect", "empty", kindFetch},
+	} {
+		req, err := http.NewRequest(c.method, c.url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Sec-Fetch-Dest", c.dest)
+		if got := missKind(req); got != c.want {
+			t.Errorf("%s %s = %s, want %s", c.method, c.url, got, c.want)
 		}
 	}
 }

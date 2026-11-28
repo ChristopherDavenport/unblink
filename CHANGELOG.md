@@ -146,6 +146,20 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   `Worker is not defined` in `js_errors` where they used to wait silently. No
   corpus page's recall moved.
 
+### Changed
+
+- **The corpus harness counts lost error reports and GA4 beacons as
+  harmless.** A lost request excuses a low score into bucket d only when its
+  response could have changed the page. Error reporters (trackjs, Bugsnag,
+  Rollbar, Raygun, Honeybadger), Google Analytics 4's `www.google.com/g/collect`
+  collector and Google's ad-conversion paths cannot. The same goes for the
+  `opensearch.xml` description, which Chromium fetches for itself. Each of
+  those had hidden an engine bug behind "replay incomplete":
+  `emberobserver`'s lost request was trackjs reporting its crash, and
+  `swagger-petstore` and `caniuse-grid` lost only GA4 beacons. A
+  `WebAssembly is not defined` error now lands in bucket b with the other
+  declared non-goals (`angular-home` a → b). Recall does not change.
+
 ## v0.27.0 — 2026-11-28
 
 ### Security
