@@ -314,8 +314,10 @@ func (s *Server) registerTools() {
 			"action's result arrives later (a debounced search, a polled status); wait_met says whether " +
 			"it did. Use the controls tool to find selectors. Requires the server started with --js. Drives plain-JS pages and mainstream " +
 			"frameworks (React/Vue/Preact/Lit) — handlers attached during hydration fire. Does NOT " +
-			"navigate — clicking a link or submit button fires the event but will not load a new page; " +
-			"use click or submit_form to navigate.",
+			"navigate: a click on a submit button submits its form as a browser does, but the " +
+			"submission (like a script's location change) comes back as pending_navigation instead " +
+			"of loading a new page, and a link click only fires the event; use click or submit_form " +
+			"to navigate.",
 	}, s.handleInteract)
 
 	addTool(s, "data", &mcp.Tool{
