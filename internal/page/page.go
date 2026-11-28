@@ -280,6 +280,9 @@ type Control struct {
 	Href        string `json:"href,omitempty"` // for anchor-as-control (role=button on <a>), absolute
 }
 
+// ControlKinds are the values Control.Kind takes.
+var ControlKinds = []string{"button", "submit", "reset", "tab", "summary", "role-button", "interactive"}
+
 // Heading is a section heading used to build a page outline.
 type Heading struct {
 	Level int    `json:"level"`

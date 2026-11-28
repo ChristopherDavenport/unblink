@@ -57,6 +57,13 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   `interact` tool takes. Fill a formless field with `interact`; `submit_form`
   still submits only real forms and now says so when a page has none. Hidden
   inputs get no label or selector and are left out of `formless_fields`.
+- **`controls` can find one control by name, role or kind.** New optional
+  `text` (a case-insensitive substring of the control's accessible name),
+  `role` (the ARIA role: the `role` attribute, else `button` for native
+  buttons and submit/reset inputs, `tab` for tabs) and `kind` filters narrow
+  the list, so asking for the Sign in button returns its selector instead of
+  every control on the page. `total` counts every match when the list is cut
+  at its cap, and an unknown `kind` is an error listing the valid ones.
 
 ### Changed
 

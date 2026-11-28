@@ -1192,6 +1192,25 @@ func cases() []Case {
 			MustPass: true,
 		},
 		{
+			// "The Sign in button": controls' text filter returns just that control's
+			// selector, and role/kind narrow the same way.
+			Name:    "controls-filter-sign-in",
+			Host:    formlessLoginHost(),
+			Browser: []browser.Option{browser.WithJS(2 * time.Second)},
+			Steps: []Step{
+				{Tool: "controls", Path: "/", Args: map[string]any{"text": "sign in"}},
+				{Tool: "controls", Path: "/", Args: map[string]any{"role": "button", "kind": "button"}},
+				{Tool: "controls", Path: "/", Args: map[string]any{"text": "checkout"}},
+			},
+			Scorers: []Scorer{
+				ControlsFound(0, "#go"),
+				ControlsFound(1, "#go"),
+				ControlsFound(2),
+			},
+			Floor:    0.9,
+			MustPass: true,
+		},
+		{
 			// Click, then wait for a result the page polls for: interact's wait_for
 			// holds the settle across the polls, and wait_met says the result arrived.
 			Name:    "interact-wait-polled-result",

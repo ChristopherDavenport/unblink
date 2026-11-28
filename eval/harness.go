@@ -287,6 +287,11 @@ type formsOut struct {
 	FormlessFields []page.Field `json:"formless_fields"`
 }
 
+type controlsOut struct {
+	Total    int            `json:"total"`
+	Controls []page.Control `json:"controls"`
+}
+
 type findOut struct {
 	Count int       `json:"count"`
 	Hits  []dom.Hit `json:"hits"`

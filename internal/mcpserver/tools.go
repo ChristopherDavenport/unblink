@@ -385,17 +385,20 @@ func (s *Server) handleSubmit(ctx context.Context, _ *mcp.CallToolRequest, args 
 
 type controlsArgs struct {
 	target
+	Text string `json:"text,omitempty" jsonschema:"keep controls whose accessible name (the text field) contains this, case-insensitive — e.g. \"sign in\""`
+	Role string `json:"role,omitempty" jsonschema:"keep controls with this ARIA role: the role attribute, else button for native buttons and submit/reset inputs, tab for tabs"`
+	Kind string `json:"kind,omitempty" jsonschema:"keep controls of this kind: button, submit, reset, tab, summary, role-button or interactive"`
 }
 
 type controlsOut struct {
-	Count     int            `json:"count"`
-	Total     int            `json:"total"`
-	Truncated bool           `json:"truncated,omitempty"`
+	Count     int            `json:"count"`               // controls returned
+	Total     int            `json:"total"`               // controls matching the filters on the page
+	Truncated bool           `json:"truncated,omitempty"` // total exceeded the cap
 	Controls  []page.Control `json:"controls"`
 }
 
 func (s *Server) handleControls(ctx context.Context, _ *mcp.CallToolRequest, args controlsArgs) (*mcp.CallToolResult, controlsOut, error) {
-	ctrls, err := s.browser.Controls(ctx, args.request())
+	ctrls, err := s.browser.FilterControls(ctx, args.request(), browser.ControlFilter{Text: args.Text, Role: args.Role, Kind: args.Kind})
 	if err != nil {
 		return errorResult(err), controlsOut{}, nil
 	}

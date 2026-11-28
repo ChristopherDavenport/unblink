@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"path"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1553,11 +1554,64 @@ func (b *Browser) FormsAndFields(ctx context.Context, req Request) ([]page.Form,
 // onclick/tabindex elements, submit/reset inputs, tabs, summaries), each with a
 // stable CSS selector the interact tool accepts.
 func (b *Browser) Controls(ctx context.Context, req Request) ([]page.Control, error) {
+	return b.FilterControls(ctx, req, ControlFilter{})
+}
+
+// ControlFilter narrows a controls listing; every set field must match, and the
+// zero value matches every control.
+type ControlFilter struct {
+	Text string // case-insensitive substring of the accessible name
+	Role string // ARIA role: the role attribute, else the native element's (button, tab)
+	Kind string // one of page.ControlKinds
+}
+
+// FilterControls returns req's controls that match f, in document order. An
+// unknown kind is a bad-input error rather than an empty list, so a typo is not
+// mistaken for "no such control".
+func (b *Browser) FilterControls(ctx context.Context, req Request, f ControlFilter) ([]page.Control, error) {
+	kind := strings.ToLower(strings.TrimSpace(f.Kind))
+	if kind != "" && !slices.Contains(page.ControlKinds, kind) {
+		return nil, errf(ErrBadInput, "controls: unknown kind %q; valid: %s", f.Kind, strings.Join(page.ControlKinds, ", "))
+	}
 	p, _, err := b.resolve(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("browser: controls: %w", err)
 	}
-	return p.Meta.Controls, nil
+	text := strings.ToLower(strings.Join(strings.Fields(f.Text), " "))
+	role := strings.ToLower(strings.TrimSpace(f.Role))
+	if text == "" && role == "" && kind == "" {
+		return p.Meta.Controls, nil
+	}
+	var out []page.Control
+	for _, c := range p.Meta.Controls {
+		if kind != "" && c.Kind != kind {
+			continue
+		}
+		if role != "" && controlRole(c) != role {
+			continue
+		}
+		if text != "" && !strings.Contains(strings.ToLower(c.Text), text) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// controlRole is the ARIA role a control exposes: its role attribute's first
+// token (an explicit role wins over the element's), else the implicit role of a
+// native button or a tab-kind element.
+func controlRole(c page.Control) string {
+	if r := strings.Fields(c.Role); len(r) > 0 {
+		return strings.ToLower(r[0])
+	}
+	switch c.Kind {
+	case "button", "submit", "reset", "role-button":
+		return "button"
+	case "tab":
+		return "tab"
+	}
+	return ""
 }
 
 // Requests returns the subrequests the page's JavaScript made during its render —

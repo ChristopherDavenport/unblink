@@ -293,8 +293,10 @@ func (s *Server) registerTools() {
 		Annotations: readOnlyAnn,
 		Description: "List the page's non-link interactive controls (buttons, role=button, " +
 			"onclick/tabindex elements, submit/reset inputs, tabs, summaries), each with a stable " +
-			"CSS selector — the selectors the interact tool takes. Use render=true to see controls " +
-			"a page reveals only after its JavaScript runs.",
+			"CSS selector — the selectors the interact tool takes. Narrow the list with text (a " +
+			"substring of the control's name), role or kind to find one control, such as the " +
+			"Sign in button. Use render=true to see controls a page reveals only after its " +
+			"JavaScript runs.",
 	}, s.handleControls)
 
 	addTool(s, "interact", &mcp.Tool{

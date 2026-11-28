@@ -620,6 +620,27 @@ func FormlessFields(at int, wantSelectorByLabel map[string]string) Scorer {
 	}}
 }
 
+// ControlsFound checks that a filtered controls result holds exactly the wanted
+// selectors, in order: the filter found the control and nothing else.
+func ControlsFound(at int, wantSelectors ...string) Scorer {
+	return Scorer{Name: "controls-found", Axis: AxisStructure, Fn: func(tr *Transcript) (float64, string) {
+		r, why, ok := resultAt(tr, at)
+		if !ok {
+			return 0, why
+		}
+		var co controlsOut
+		if err := into(r.sr.Result, &co); err != nil {
+			return 0, "decode controls: " + err.Error()
+		}
+		var got []string
+		for _, c := range co.Controls {
+			got = append(got, c.Selector)
+		}
+		match := strings.Join(got, ",") == strings.Join(wantSelectors, ",") && co.Total == len(wantSelectors)
+		return boolScore(match), fmt.Sprintf("selectors=%v total=%d (want %v)", got, co.Total, wantSelectors)
+	}}
+}
+
 func containsAll(have, want []string) bool {
 	set := map[string]bool{}
 	for _, h := range have {
