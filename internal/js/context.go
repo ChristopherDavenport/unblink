@@ -107,6 +107,9 @@ type DispatchResult struct {
 	Matched bool
 	WaitMet bool
 	Errors  []string
+	// ActionErr is why the action could not be performed (no focused element, no
+	// option matching the value); nothing was dispatched. Empty on success.
+	ActionErr string
 }
 
 // Context is the concrete LiveContext: a long-lived goja runtime + event loop +
@@ -327,6 +330,7 @@ func (c *Context) Dispatch(ctx context.Context, action Action) (DispatchResult, 
 	// runActions, so the result is handed over atomically rather than read out of
 	// the action it is still writing.
 	var matched atomic.Bool
+	var actionErr atomic.Pointer[string]
 	err := c.runBudget(ctx, c.budget(action.WaitTimeout), true, cond, &st, func(*goja.Runtime) {
 		// Each dispatch is one agent action; give it a fresh download budget so a
 		// long-lived live session isn't starved by a cumulative cap (the one-shot
@@ -335,8 +339,13 @@ func (c *Context) Dispatch(ctx context.Context, action Action) (DispatchResult, 
 		before = len(c.bridge.diagErrors)
 		c.bridge.runActions(acts)
 		matched.Store(acts[0].Matched)
+		e := acts[0].Err
+		actionErr.Store(&e)
 	})
 	res := DispatchResult{Matched: matched.Load(), WaitMet: st.met}
+	if e := actionErr.Load(); e != nil {
+		res.ActionErr = *e
+	}
 	// Read errors recorded during the dispatch + settle window on the loop (which
 	// serializes with the settle above). Best-effort: a failure here loses only
 	// diagnostics, never the dispatch outcome.

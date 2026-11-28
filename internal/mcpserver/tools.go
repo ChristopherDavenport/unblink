@@ -514,11 +514,16 @@ func (s *Server) handleCookies(_ context.Context, _ *mcp.CallToolRequest, args c
 // --- interact ---
 
 type interactArgs struct {
-	Session  string `json:"session" jsonschema:"the session whose current page to act on (required)"`
-	Selector string `json:"selector" jsonschema:"CSS selector for the target element (use the controls tool to discover selectors)"`
-	Event    string `json:"event,omitempty" jsonschema:"interaction to dispatch: click (default; a full press gesture that activates press/pointer-based widgets), hover, focus, input, change, keydown, keyup, keypress, or submit"`
-	Value    string `json:"value,omitempty" jsonschema:"value to set on a form control before dispatching (for input/change, or to type text before a keydown)"`
-	Key      string `json:"key,omitempty" jsonschema:"key to press for event=keydown/keyup/keypress, e.g. Enter, Escape, Tab, ArrowDown, or a single character (defaults to Enter); Enter on a control inside a form submits it"`
+	Session    string   `json:"session" jsonschema:"the session whose current page to act on (required)"`
+	Selector   string   `json:"selector,omitempty" jsonschema:"CSS selector for the target element (use the controls tool to discover selectors). Required except for keydown/keyup/keypress/type, which act on the focused element when it is omitted"`
+	Event      string   `json:"event,omitempty" jsonschema:"interaction to dispatch: click (default; a full press gesture that activates press/pointer-based widgets), dblclick, contextmenu (right-button press), hover, focus, input (set value in one write + one input event), change, type (focus, then type value key by key), keydown, keyup, keypress, or submit"`
+	Value      string   `json:"value,omitempty" jsonschema:"for input/change: the value written to the control before the event; on a <select>, the option to choose by value, else by visible text. For type: the text typed one key at a time (at most 2048 characters). With keydown: written before the key is pressed"`
+	Values     []string `json:"values,omitempty" jsonschema:"options to select on a <select multiple>, each by value or visible text (replaces the selection); use with event=change"`
+	Key        string   `json:"key,omitempty" jsonschema:"key to press for event=keydown/keyup/keypress, e.g. Enter, Escape, Tab, ArrowDown, a single character, or a chord like Control+a (defaults to Enter); Enter on an input inside a form submits it"`
+	Keys       []string `json:"keys,omitempty" jsonschema:"key presses to send in order (implies event=keydown; at most 256), each a key name (Enter, Tab, Backspace, Delete, ArrowDown, Escape, Space, F5…), one character, or a chord joining modifiers with + (Control+a, Shift+Tab). A character is typed into a text control at its caret; Backspace/Delete edit it; Control+a selects all"`
+	Modifiers  []string `json:"modifiers,omitempty" jsonschema:"modifier keys held for the whole action: Shift, Control, Alt, Meta. Sets ctrlKey/shiftKey/altKey/metaKey on its mouse and keyboard events (e.g. a Control+click)"`
+	Clear      bool     `json:"clear,omitempty" jsonschema:"for event=type: empty the control first (select all, then Backspace)"`
+	PressEnter bool     `json:"press_enter,omitempty" jsonschema:"for event=type: press Enter after typing (submits an input's form)"`
 	// wait_for/wait_text mirror read's: hold the post-action settle open for content
 	// the action triggers later (a debounced search, a polled status, a slow fetch).
 	WaitFor     string `json:"wait_for,omitempty" jsonschema:"CSS selector to wait for in the live DOM after the action before returning. wait_met in the result reports whether it appeared"`
@@ -528,7 +533,8 @@ type interactArgs struct {
 
 func (s *Server) handleInteract(ctx context.Context, _ *mcp.CallToolRequest, args interactArgs) (*mcp.CallToolResult, browser.InteractResult, error) {
 	req := browser.InteractRequest{
-		Session: args.Session, Selector: args.Selector, Event: args.Event, Value: args.Value, Key: args.Key,
+		Session: args.Session, Selector: args.Selector, Event: args.Event, Value: args.Value, Values: args.Values,
+		Key: args.Key, Keys: args.Keys, Modifiers: args.Modifiers, Clear: args.Clear, PressEnter: args.PressEnter,
 		WaitFor: args.WaitFor, WaitText: args.WaitText,
 	}
 	if args.WaitTimeout > 0 {

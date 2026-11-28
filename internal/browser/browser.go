@@ -1899,9 +1899,15 @@ type InteractResult struct {
 	WaitMet *bool `json:"wait_met,omitempty"`
 }
 
-// InteractRequest is one interact call. Selector and Session are required; Event
-// defaults to "click". Value, when given, is written to the target form control
-// before the event fires; Key is the key for keydown/keyup/keypress.
+// InteractRequest is one interact call. Session is required, and Selector is
+// too except for the keyboard events (keydown/keyup/keypress/type), which act on
+// the focused element when it is empty. Event defaults to "click" ("keydown" when
+// Keys is set). Value, when given, is written to the target form control before
+// the event fires (for type it is the text typed key by key; on a <select> it
+// names an option by value, else by text); Values names several options of a
+// <select multiple>. Key is the key for keydown/keyup/keypress; Keys is a
+// sequence of key presses for keydown; Modifiers are held for the action. Clear
+// and PressEnter apply to type. See validateInteract for the limits.
 // WaitFor/WaitText hold the post-action settle open until the selector resolves
 // and/or the text appears, within WaitTimeout (0: the engine's render budget;
 // capped at 30s like read's).
@@ -1910,7 +1916,12 @@ type InteractRequest struct {
 	Selector    string
 	Event       string
 	Value       string
+	Values      []string
 	Key         string
+	Keys        []string
+	Modifiers   []string
+	Clear       bool
+	PressEnter  bool
 	WaitFor     string
 	WaitText    string
 	WaitTimeout time.Duration
@@ -1929,8 +1940,9 @@ func (b *Browser) Interact(ctx context.Context, req InteractRequest) (*InteractR
 	if b.liveEngine == nil {
 		return nil, errf(ErrJSRequired, "interact requires JavaScript; start the server with --js")
 	}
-	if strings.TrimSpace(selector) == "" {
-		return nil, errf(ErrBadInput, "selector is required (discover selectors with the controls tool)")
+	act, err := validateInteract(req)
+	if err != nil {
+		return nil, err
 	}
 	sess, err := b.sessions.GetOrCreate(sessionID)
 	if err != nil {
@@ -1940,11 +1952,8 @@ func (b *Browser) Interact(ctx context.Context, req InteractRequest) (*InteractR
 	if cur == nil {
 		return nil, errNoCurrentPage(sessionID)
 	}
-
-	event := strings.TrimSpace(req.Event)
-	if event == "" {
-		event = "click"
-	}
+	event := act.Type
+	act.WaitFor, act.WaitText, act.WaitTimeout = req.WaitFor, req.WaitText, req.WaitTimeout
 
 	wasDiscarded := cur.RenderDiag != nil && cur.RenderDiag.Discarded
 	lc, err := b.ensureLive(ctx, sess)
@@ -1959,16 +1968,16 @@ func (b *Browser) Interact(ctx context.Context, req InteractRequest) (*InteractR
 	// under-report). A freshly opened runtime replays scripts before v0 is
 	// read, so first-interact bracketing still covers only the dispatch.
 	v0, v0err := lc.DOMVersion(ctx)
-	res, err := lc.Dispatch(ctx, js.Action{
-		Selector: selector, Type: event, Value: req.Value, Key: req.Key,
-		WaitFor: req.WaitFor, WaitText: req.WaitText, WaitTimeout: req.WaitTimeout,
-	})
+	res, err := lc.Dispatch(ctx, act)
 	if errors.Is(err, js.ErrRunaway) {
 		b.liveStopped(sess, lc)
 		return nil, errLiveStopped(sessionID)
 	}
 	if err != nil {
 		return nil, err
+	}
+	if res.ActionErr != "" {
+		return nil, errf(ErrBadInput, "%s", res.ActionErr)
 	}
 	// A handler may have requested a cross-document navigation (location.href); read
 	// and clear it so the caller can follow it. Best-effort — a snapshot failure below

@@ -553,7 +553,8 @@ func (b *bridge) focusNode(n *html.Node) {
 	}
 	prev := b.activeEl
 	if prev != nil {
-		b.activeEl = nil // transitional: activeElement is <body> during blur
+		b.commitChange(prev) // a text field's edit commits as focus leaves it, before blur
+		b.activeEl = nil     // transitional: activeElement is <body> during blur
 		b.dispatchFocusEvent("blur", false, prev, n)
 		b.dispatchFocusEvent("focusout", true, prev, n)
 	}
@@ -568,6 +569,7 @@ func (b *bridge) blurNode(n *html.Node) {
 	if n == nil || n != b.activeEl {
 		return
 	}
+	b.commitChange(n)
 	b.activeEl = nil
 	b.dispatchFocusEvent("blur", false, n, nil)
 	b.dispatchFocusEvent("focusout", true, n, nil)

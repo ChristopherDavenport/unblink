@@ -254,6 +254,41 @@ document.getElementById('start').addEventListener('click', function () {
 	}
 }
 
+// autocompleteHost serves a classic keyup-driven autocomplete: suggestions are
+// rendered from the field's value on each keyup, so only real per-key input
+// (interact event=type) reaches them — a one-shot value write fires no keyup.
+func autocompleteHost() Host {
+	return func() (http.Handler, error) {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<!doctype html><html><body>
+<h1>Fruit picker</h1><label for="q">Fruit</label><input id="q" autocomplete="off">
+<ul id="suggest"></ul><p id="picked">nothing picked</p>
+<script>
+var fruit = ['apple', 'apricot', 'pomegranate', 'pomelo', 'plum'];
+var q = document.getElementById('q'), list = document.getElementById('suggest');
+q.addEventListener('keyup', function () {
+  list.innerHTML = '';
+  if (!q.value) return;
+  fruit.filter(function (f) { return f.indexOf(q.value) === 0; }).forEach(function (f) {
+    var li = document.createElement('li');
+    li.id = 's-' + f;
+    li.textContent = f;
+    li.addEventListener('click', function () {
+      document.getElementById('picked').textContent = 'picked-' + f + '-sentinel: the suggestion chosen from the typed prefix.';
+    });
+    list.appendChild(li);
+  });
+});
+</script></body></html>`)
+		}), nil
+	}
+}
+
 // deferredTimerHost serves a page that injects its real content from a
 // setTimeout well beyond the render budget — the timer clamp must pull it in so
 // the content still materializes.
@@ -1226,6 +1261,28 @@ func cases() []Case {
 				InteractChanged(2, true),
 				WaitMet(2, true),
 				Recall(3, "polled-result-sentinel"),
+			},
+			Floor:    0.9,
+			MustPass: true,
+		},
+		{
+			// Type a prefix key by key into a keyup-driven autocomplete, then pick
+			// the suggestion it rendered: event=type delivers the per-key events a
+			// one-shot value write never fires.
+			Name:    "interact-type-autocomplete",
+			Host:    autocompleteHost(),
+			Browser: []browser.Option{browser.WithJS(2 * time.Second)},
+			Steps: []Step{
+				{Tool: "session", Args: map[string]any{"action": "new", "session": "ac"}},
+				{Tool: "browse", Path: "/", Args: map[string]any{"session": "ac"}},
+				{Tool: "interact", Args: map[string]any{"session": "ac", "selector": "#q", "event": "type", "value": "pome"}},
+				{Tool: "interact", Args: map[string]any{"session": "ac", "selector": "#s-pomegranate"}},
+				{Tool: "read", Args: map[string]any{"session": "ac", "use_current": true, "mode": "full"}},
+			},
+			Scorers: []Scorer{
+				InteractChanged(2, true),
+				InteractChanged(3, true),
+				Recall(4, "picked-pomegranate-sentinel"),
 			},
 			Floor:    0.9,
 			MustPass: true,

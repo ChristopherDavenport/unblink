@@ -306,8 +306,10 @@ func (s *Server) registerTools() {
 			"DOM, then return the updated page. event defaults to \"click\", which emulates a full " +
 			"primary-button press (pointerdown→mousedown→focus→pointerup→mouseup→click) so " +
 			"press/pointer-based widgets (react-aria/Radix tabs, toggles, menus) activate; also " +
-			"hover (reveal hover menus/tooltips), focus (focus-triggered dropdowns), input, change, " +
-			"keydown, submit. Pass value to set a form control first. Pass wait_for/wait_text when the " +
+			"hover (reveal hover menus/tooltips), focus (focus-triggered dropdowns), dblclick, contextmenu, " +
+			"input, change, keydown, submit. Pass value to set a form control first; event=type types it " +
+			"key by key like a user (per-key input for autocompletes); keys sends a key sequence or chords " +
+			"(Control+a); modifiers holds Shift/Control/Alt/Meta. Pass wait_for/wait_text when the " +
 			"action's result arrives later (a debounced search, a polled status); wait_met says whether " +
 			"it did. Use the controls tool to find selectors. Requires the server started with --js. Drives plain-JS pages and mainstream " +
 			"frameworks (React/Vue/Preact/Lit) — handlers attached during hydration fire. Does NOT " +

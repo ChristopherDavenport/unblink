@@ -45,6 +45,7 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   appears, and the result reports `wait_met`. Without them, a result that
   arrives after the page goes quiet (a debounced search, a polled job status)
   was missing from the summary and the agent had to guess when to read again.
+
 - **`forms` lists fields outside any form, and every field has a label and a
   selector.** A login or search box a script renders without a `<form>` was
   only visible in `raw_html`: `controls` skips text inputs, selects,
@@ -57,6 +58,7 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   `interact` tool takes. Fill a formless field with `interact`; `submit_form`
   still submits only real forms and now says so when a page has none. Hidden
   inputs get no label or selector and are left out of `formless_fields`.
+
 - **`controls` can find one control by name, role or kind.** New optional
   `text` (a case-insensitive substring of the control's accessible name),
   `role` (the ARIA role: the `role` attribute, else `button` for native
@@ -64,6 +66,27 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   the list, so asking for the Sign in button returns its selector instead of
   every control on the page. `total` counts every match when the list is cut
   at its cap, and an unknown `kind` is an error listing the valid ones.
+
+- **`interact` types, presses key chords and clicks like a user.** `event=type`
+  focuses the target and types `value` one key at a time (at most 2048
+  characters), each key firing keydown, keypress, beforeinput, the edit at the
+  control's caret and input, then keyup, in Chromium's order; `clear` empties
+  the field first and `press_enter` presses Enter after. `keys` sends a
+  sequence of key presses, each a key name, a character or a chord such as
+  `Control+a` or `Shift+Tab` (at most 256): Backspace and Delete edit the
+  field, Control+a selects its text, and a canceled keydown or beforeinput
+  leaves it alone. `modifiers` holds Shift, Control, Alt or Meta across the
+  action and sets the modifier flags on its mouse and keyboard events. New
+  events `dblclick` (two presses, then dblclick) and `contextmenu` (a
+  right-button press). A keyboard action with no `selector` goes to the focused
+  element, and is an error when nothing has focus. A `<select>` value now also
+  matches an option's visible text (exact, then trimmed and case-insensitive),
+  `values` selects several options of a `<select multiple>`, and a value that
+  matches no option is an error instead of clearing the selection.
+  Autocompletes that listen for keyup or per-key input never saw the one-shot
+  `event=input` write, and a shortcut such as Control+Enter could not be sent.
+  A typed field fires `change` when the edit is committed, on Enter or when
+  focus leaves it, not per key.
 
 ### Changed
 
@@ -181,6 +204,12 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   document's whole text content, so the script that would later render the text
   (or a `hidden` or `display:none` element holding it) satisfied the wait
   immediately and the read returned before the content existed.
+
+- **Enter in a `<textarea>` inserts a line break instead of submitting the
+  form.** `interact` treated Enter on any control inside a form as implicit
+  submission; a browser submits only from an `<input>`. A printable key's
+  `keypress` now also fires before the character is inserted, not after, and
+  a script that assigns `.value` moves the caret to the end of the new value.
 
 ## v0.26.0 — 2026-11-28
 

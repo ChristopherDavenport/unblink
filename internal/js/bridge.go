@@ -76,6 +76,7 @@ type bridge struct {
 	protoShadowRoot       *goja.Object
 	protoDocumentType     *goja.Object
 	textSelections        map[*html.Node]*textSelection // input/textarea selection state (installTextSelection)
+	editStart             map[*html.Node]string         // a control's value before the user's uncommitted edit (commitChange)
 	animatedStrings       map[*goja.Object]*html.Node   // SVGAnimatedString → its element
 	animatedStringOf      map[*html.Node]*goja.Object
 	scriptOrdinal         map[*html.Node]int // classic script → its document position (runDocumentScripts)
