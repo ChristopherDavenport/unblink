@@ -38,10 +38,11 @@ explicit about both directions.
 | Screenshots / pixels | No — permanent non-goal | Yes, plus video, tracing, PDF export | Yes (real Chromium) | Not a focus | No — no graphical rendering |
 | Install footprint | One static binary (linux/darwin/windows), nothing else; ~27 MB stripped, ~29 MB idle RSS ([measured](#measured-footprint)) — no embedded V8, so ~5× smaller on disk than the from-scratch engines | Node + full browser install | Node + Chromium (npm or Docker) | ~147 MB of binaries; [measured](#measured-footprint): 8 MB idle RSS, ~1 ms cold start — leaner than its own claims | ~138 MB single binary; [measured](#measured-footprint): 15 MB idle RSS, ~5 ms cold start; no native Windows, glibc-only Linux |
 | Token efficiency | Core design: token-budgeted, cursor-paginated Markdown; cheap `browse`/`find` orientation. [Measured](#token-cost-per-page): reads a nav-heavy portal for ~1% of a snapshot's tokens | Verbose — [measured](#token-cost-per-page): ×86 unblink's read on a nav-heavy portal; no orientation surface | Core design: orientation 23–178× smaller than a11y-tree dumps. [Measured](#token-cost-per-page): orientation ×0.5–0.7 of unblink's `browse`; *reading* costs snapshot-scale | Not a design concern — [measured](#token-cost-per-page): its snapshot truncates at ~4 KB and never reaches the article on a nav-heavy page | Not a design concern, though its `markdown` tool is genuinely dense — [measured](#token-cost-per-page): cheapest column on small clean pages, ×67 unblink on a nav-heavy portal (no reduction, budget, or orientation) |
-| Sessions | Cookies + history + persistent live JS runtime per session | Real browser profile, tabs, storage | Persistent Chromium session, stable hashed element IDs, structural diffs | Fast-boot ephemeral sessions | CDP sessions |
+| Sessions | Cookies + history + persistent live JS runtime per session; several sessions served concurrently, each its own jar | Real browser profile, tabs, storage | Persistent Chromium session with tabs, stable hashed element IDs, structural diffs | Fast-boot ephemeral sessions | CDP sessions |
+| Driving a UI | `interact` on the live runtime, by CSS selector: full press gestures, double/right click, typing key by key, key chords and modifiers, scroll steps, batches of up to 20 actions, waits, per-call dialog answers, and a structural diff of what each action changed. No coordinates, drag, file inputs or agent-supplied JavaScript ([tool by tool](#tool-by-tool-unblink-vs-charlotte)) | Full real-browser automation (refs from snapshots) | Full real-browser automation by element ID, incl. coordinate clicks, drag, file upload, dialogs, `evaluate` ([tool by tool](#tool-by-tool-unblink-vs-charlotte)) | Automation primitives (navigate/click/fill/evaluate/wait_for) | Automation primitives over CDP |
 | Agent-safety defaults | SSRF dial guard + untrusted-content fence + origin-scoped credentials, all on by default; [measured](#content-boundary-what-reaches-the-model): only tool that strips all hidden-instruction text, fences content as untrusted, and defangs image-beacon exfiltration to inert text | — | Chromium sandbox on by default | Stealth / anti-fingerprinting, tracker blocking (secures the browser, not the content boundary; [measured](#content-boundary-what-reaches-the-model): no untrusted-content fence) | robots.txt respect, proxy support ([measured](#content-boundary-what-reaches-the-model): leaks all hidden text + a live image-beacon, no fence) |
 | License | MIT | Apache-2.0 | MIT | Apache-2.0 | AGPL-3.0 |
-| Maturity (07/2026) | v0.24.0 | Mature incumbent (in GitHub Copilot's coding agent) | v0.6.3 (npm) | v0.1.9 | Beta |
+| Maturity (07/2026; unblink 11/2026) | v0.26.0 | Mature incumbent (in GitHub Copilot's coding agent) | v0.6.3 (npm) | v0.1.9 | Beta |
 
 ## The tools
 
@@ -82,9 +83,20 @@ workflows don't pay for the full set.
 
 **Where it beats unblink:** full Chromium fidelity under the efficient
 surface — any page Chrome can run, Charlotte can represent, including
-screenshots when the agent needs eyes. Its interactive-element model
-(stable IDs, structural diffs) is richer for long multi-step UI driving than
-unblink's selector-based `controls`/`interact`.
+screenshots when the agent needs eyes. For driving a UI the gap is narrower
+than it was: unblink's `interact` now reports a structural diff per action,
+records and answers dialogs, waits for a selector or text, runs batches of
+actions, types key by key, sends chords and modifiers, double- and
+right-clicks, and scrolls infinite lists. What Charlotte still has is what a
+real browser gives it: clicks at coordinates, drag, file inputs set from
+disk, viewport changes, `evaluate`, wait conditions on element state
+(hidden, enabled, removed) or a JavaScript predicate, diffs against any
+earlier snapshot rather than only the last action, and tabs within one
+browser profile (unblink's nearest equivalent is several sessions, each with
+its own cookie jar). Its element IDs are also its click targets; unblink's
+content-hash ids are references only and `interact` takes CSS selectors
+(ADR 0008). The [tool-by-tool map](#tool-by-tool-unblink-vs-charlotte) has
+the details.
 
 **What it costs:** the Chromium dependency (Node ≥ 20 plus a browser, or a
 Docker image) and Chromium's memory profile per session. It optimizes what
@@ -507,11 +519,100 @@ the content boundary itself: reduce the page to meaning, treat what crosses into
 the model as untrusted, and cover the non-HTML web — the things a faithful DOM,
 by construction, does not do.
 
+## Tool-by-tool: unblink vs Charlotte
+
+Charlotte 0.6.3 ships 43 tools: 42 in eight groups plus the `charlotte_tools`
+meta-tool, loaded through six profiles (`core` 7, `browse` 23 — the default,
+`interact` 31, `develop` 34, `audit` 14, `full` 43). unblink has 18. The map
+below takes each Charlotte tool, from its published input schemas, and names
+what in unblink does the same job, as of the interaction stack on top of
+v0.26.0. The class is **equivalent** (the same job, perhaps under other
+parameter names), **partial** (part of the job), **none** (not there, and
+could be) or **non-goal** (excluded by design: no pixels, no layout or
+geometry, no agent-supplied JavaScript in the page). Charlotte addresses
+elements by the IDs its page representation hands out; unblink addresses them
+by the CSS selectors `controls` and `forms` hand out, and its content-hash ids
+are references, not targets (ADR 0008). Every Charlotte action tool returns
+the page after the action; `interact` returns a summary of it plus a `diff`.
+
+| Charlotte tool | What it does | unblink | Class |
+|---|---|---|---|
+| `charlotte_navigate` | load a URL; wait for `load`/`domcontentloaded`/`networkidle`; detail level | `read` / `browse` (every page tool takes `url`); the render settles on network and timers (ADR 0004), and `wait_for`/`wait_text`/`wait_timeout` wait for content | equivalent |
+| `charlotte_back`, `charlotte_forward` | history navigation | `session action=back` / `action=forward` | equivalent |
+| `charlotte_reload` | reload, optionally bypassing the cache | `read` the URL again in the session (a session fetch never uses the stateless 60 s page cache) | equivalent |
+| `charlotte_observe` | page state at three detail levels, a tree view, a CSS-scoped subtree, optional computed styles, optional file output | `browse` (orientation: outline, regions, controls, collections), `read` (content; `mode=full` for the whole page), `read format=raw_html selector=…` (a subtree, unreduced). Computed styles are a non-goal (no CSSOM); results never go to a file, they are bounded and paginate | partial |
+| `charlotte_find` | find elements by text, role, type, spatial `near`/`within`, or CSS selector | `controls` with `text`/`role`/`kind`; `find` (page text, with the heading path); `extract` or `read format=raw_html` for a selector. `near`/`within` need geometry | partial |
+| `charlotte_screenshot`, `charlotte_screenshots`, `charlotte_screenshot_get`, `charlotte_screenshot_delete` | capture, list, fetch and delete screenshots | — | non-goal |
+| `charlotte_diff` | diff the page against any snapshot in a ring buffer, scoped to structure/interactive/content | `interact`'s `diff`: the page before the call against after it (controls, links, fields and headings added and removed, state changes, text blocks; ≤25 per list). There is no snapshot history to diff against | partial |
+| `charlotte_click` | click an element: left, right, double; modifiers | `interact event=click` / `contextmenu` / `dblclick`, with `modifiers` | equivalent |
+| `charlotte_click_at` | click at page coordinates | — (no layout, so no coordinates) | non-goal |
+| `charlotte_type` | type into an input; clear first (default on); press Enter; per-key delay | `interact event=type` with `clear` (default off) and `press_enter`; every key fires keydown, keypress, beforeinput, input and keyup, with no wall-clock delay between keys | equivalent |
+| `charlotte_select` | choose an option by value or text | `interact event=change value=…` (by value, then visible text); `values` for a multi-select | equivalent |
+| `charlotte_toggle` | toggle a checkbox or switch | `interact event=click` on it (activation toggles checkboxes, radios and labels) | equivalent |
+| `charlotte_submit` | submit a form | `submit_form` (submits over HTTP and loads the result, multipart included), or `interact` on its submit button, which submits as a browser does and reports `pending_navigation` | equivalent |
+| `charlotte_scroll` | scroll the page or a container up/down/left/right by a page, half a page or pixels | `interact event=scroll`: down only, a viewport per step, `times` ≤20 with a settle after each; fires wheel, scroll/scrollend and IntersectionObserver re-entry, so infinite lists load more. No scroll range to clamp to | partial |
+| `charlotte_hover` | hover an element | `interact event=hover` | equivalent |
+| `charlotte_drag` | drag one element onto another | — (pointer-driven drag libraries track coordinates) | non-goal |
+| `charlotte_key` | a key with modifiers, or a key sequence, to an element or the focused one | `interact` `key` (a chord such as `Control+a`) or `keys` (≤256), and `modifiers`; without `selector` the keys go to the focused element; Tab/Shift+Tab move focus in tab order | equivalent |
+| `charlotte_wait_for` | wait for an element state (visible/hidden/enabled/disabled/exists/removed), text, a selector or a JS predicate | `wait_for` (a selector matches) and `wait_text` (visible text) on `read` and `interact`; `read` with a session and no URL waits on the live page. No hidden/removed/enabled states and no JS predicate | partial |
+| `charlotte_upload` | set files on a file input from disk paths | `submit_form files=[…]` with inline or base64 content (never read from disk, by design); nothing sets a file input on the live page | partial |
+| `charlotte_fill_form` | fill several fields in one call, validating all before changing any | `interact actions=[…]` (≤20 actions of any kind, each settling before the next; stops at the first that fails, leaving earlier ones applied), or `submit_form values={…}` | equivalent |
+| `charlotte_get_cookies` | cookies for the page or given URLs, with attributes | `cookies action=list` (one URL per call; domain, host_only, path, secure, http_only, same_site, expires) | equivalent |
+| `charlotte_clear_cookies` | clear the page's cookies, or named ones | `cookies action=clear`, optionally `names` | equivalent |
+| `charlotte_set_cookies` | set cookies with domain, path, secure, httpOnly, sameSite | `cookies action=set`, plus `expires`/`max_age`; checked as a browser would accept them; SameSite recorded, not applied | equivalent |
+| `charlotte_set_headers` | extra headers on every later request | `session action=new headers={…}` (or `auth`), at session creation and sent only to the session's origin; `read`/`browse` take one-shot `headers`/`auth` | partial |
+| `charlotte_configure` | snapshot ring, screenshot and output dirs, dialog auto-dismiss, iframe extraction | dialog handling is per call (`interact dialog=…`, `prompt_text`); the rest has no counterpart (no snapshots, no files; iframes are not loaded — one document per page) | partial |
+| `charlotte_tabs`, `charlotte_tab_open`, `charlotte_tab_switch`, `charlotte_tab_close` | list, open, switch to and close tabs | `session action=list` / `new` / `close`; a session is named on each call rather than switched to, and each has its own cookie jar and storage, unlike tabs of one profile | partial |
+| `charlotte_viewport` | change the viewport size or device preset | — (a fixed 1280×720@1x, which `matchMedia` evaluates against) | non-goal |
+| `charlotte_network` | throttle the network, block URL patterns | operator level only: `--js-no-network`, or a loaded WebExtension's blocking rules (ADR 0010). No throttling | partial |
+| `charlotte_dev_serve` | serve a local directory and reload on change | — (`read` reaches a local server only under `--allow-private`) | none |
+| `charlotte_dev_inject` | inject CSS or JavaScript into the page | — | non-goal |
+| `charlotte_dev_audit` | a11y, performance, SEO, contrast and link audits | — (contrast and performance need layout and timing; structural checks could be built) | none |
+| `charlotte_dialog` | accept or dismiss a pending dialog, with prompt text | dialogs never block: `interact dialog=accept\|dismiss` and `prompt_text` answer them for the call, and `dialogs` (on `interact`, and on `read`/`browse` for the load) lists every call and its answer | equivalent |
+| `charlotte_evaluate` | run JavaScript in the page | — | non-goal |
+| `charlotte_console` | console messages by level; optional clear or file output | `console` with `level` | equivalent |
+| `charlotte_requests` | request log filtered by URL substring, resource type, minimum status | `requests` with `url_contains`, `types`, `status_min`, plus `status_max` and `failed_only` | equivalent |
+| `charlotte_tools` | enable or disable tool groups at run time | `--tools`/`--disable-tools` with presets `core`/`read-only`/`full`, fixed at startup; tools that cannot run (no JS, no search provider) are hidden | partial |
+
+Counted by tool: 18 equivalent, 14 partial, 2 none, 9 non-goal. The
+non-goals are the four screenshot tools, coordinate clicks, drag, the
+viewport, CSS/JS injection and `evaluate`. Most of the partials are partial
+for the same two reasons: there is one document per session and no snapshot
+history (tabs, diff, configure), and there is no layout (scroll direction and
+amount, spatial find, element-state waits that turn on visibility).
+
+What unblink has that Charlotte does not:
+
+- **Reading under a token budget.** `read` reduces the page to its article
+  (or `mode=full`), paginates by cursor and never returns an unbounded blob;
+  the [corpus runs](#real-page-corpus-unblink-vs-charlotte) measure the cost.
+- **Content that is not HTML** through the same `read`: PDFs, RSS/Atom/JSON
+  feeds, JSON, images, plain text, and a site's own Markdown
+  (`prefer_markdown`, ADR 0021).
+- **Structured extraction**: `data` (JSON-LD, tables, microdata), `extract`
+  (CSS-schema records) and `browse`'s `collections`, which propose `extract`
+  schemas for a page's repeating records.
+- **Discovery**: `map` (sitemaps plus a bounded crawl), `site` (robots.txt and
+  llms.txt), opt-in `search`, and opt-in robots.txt enforcement
+  (`--respect-robots`, ADR 0020).
+- **The content boundary**: output fenced as untrusted, human-hidden text
+  stripped, image beacons defanged, an SSRF guard on every fetch including
+  page-JS subrequests, and credentials pinned to one origin with secrets read
+  from the environment ([measured](#content-boundary-what-reaches-the-model)).
+- **Fields outside forms, and real HTTP submission**: `forms` lists
+  `formless_fields` with labels and selectors; `submit_form` encodes and sends
+  the form itself, multipart uploads included, and loads the result.
+- **More `requests` filters**: `status_max`, and `failed_only` for requests
+  that got no response, including ones unblink refused.
+- **Concurrent sessions on one server**, each with its own jar, storage and
+  live runtime, where Charlotte drives one active tab at a time.
+
 ## Real-page corpus: unblink vs Charlotte
 
 The tables above are small local fixtures. This one is real pages: the
-[real-page corpus](corpus.md) — 74 captured public pages across frameworks,
-hydration styles and page shapes — read by unblink and by Charlotte, offline,
+[real-page corpus](corpus.md) — captured public pages across frameworks,
+hydration styles and page shapes, 74 in the first two runs and 113 from the
+[third](#third-run-2026-11-28-a-larger-corpus) — read by unblink and by Charlotte, offline,
 with both outputs scored against what headless Chromium rendered at capture
 time. Charlotte is the closest comparison in this document: the same job
 (hand an agent a page's content cheaply), done the other way (a real Chromium
@@ -896,19 +997,243 @@ tokens on average (nothing on the median page); switching the default to full
 mode at 6,000 gives 0.730 and 15 more passing pages for 28% more tokens, on a
 corpus biased toward it; both together give 0.827 for 77% more.
 
+### Third run, 2026-11-28: a larger corpus
+
+The first two runs said little about the JavaScript engine: only four of the
+74 pages gained anything from rendering. The corpus was recaptured
+with 42 pages chosen to need the engine — apps whose served HTML is an empty
+shell or whose content arrives after load (Elm, Angular, React, Vue, Svelte
+and Ember apps, docsify, Swagger UI, Redoc, crates.io, caniuse), plus forms,
+tables, inline SVG charts, handler attributes, long comment threads,
+long-form essays, and right-to-left and non-English pages. Three of the old
+pages left: `lobsters-home` (its robots.txt disallows every unnamed agent),
+and `phpbb-forum` and `solid-docs`, which neither run scored. `cern-first-page`
+was never captured; W3C's copy of the same page is among the new ones.
+
+Measured 2026-11-28 · same machine · unblink v0.26.0-3-g7af723b (`main` just
+after the v0.26.0 release) · charlotte 0.6.3 · Google Chrome for Testing 151.0.7922.34 · 113
+captured pages, all 113 with a usable oracle, 99 replay-sound for both tools
+· 3 runs, medians · tokens are o200k_base.
+
+All 113 pages:
+
+| configuration | recall | token recall | precision | pass ≥0.85 | tokens (median) | tokens (mean) | tokens as returned (median) | recall per 1k tokens | latency ms (median) | failed | lossy replay | run spread (mean / max) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `unblink/default` | 0.610 | 0.656 | 0.800 | 38 | 2,273 | 3,506 | 2,273 | 0.478 | 179 | 0 | 35 | 0.002 / 0.128 |
+| `unblink/article` | 0.737 | 0.780 | 0.787 | 58 | 2,279 | 12,295 | 2,279 | 0.475 | 176 | 0 | 35 | 0.009 / 0.805 |
+| `unblink/full` | 0.839 | 0.878 | 0.752 | 90 | 4,270 | 16,455 | 4,270 | 0.291 | 164 | 0 | 35 | 0.003 / 0.220 |
+| `charlotte/default` | 0.046 | 0.083 | 0.831 | 0 | 765 | 1,446 | 1,000 | 0.051 | 580 | 0 | 55 | 0.000 / 0.007 |
+| `charlotte/summary` | 0.215 | 0.356 | 0.732 | 2 | 5,889 | 16,956 | 6,307 | 0.044 | — | 0 | 56 | 0.000 / 0.008 |
+| `charlotte/full` | 0.924 | 0.945 | 0.658 | 100 | 8,727 | 25,094 | 8,907 | 0.156 | 580 | 0 | 55 | 0.004 / 0.202 |
+
+The 99 pages replay-sound for both tools:
+
+| configuration | recall | token recall | precision | pass ≥0.85 | tokens (median) | tokens (mean) | tokens as returned (median) | recall per 1k tokens | latency ms (median) | failed | lossy replay | run spread (mean / max) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `unblink/default` | 0.655 | 0.694 | 0.841 | 38 | 2,564 | 3,577 | 2,564 | 0.510 | 152 | 0 | 24 | 0.002 / 0.128 |
+| `unblink/article` | 0.794 | 0.831 | 0.830 | 58 | 2,561 | 13,345 | 2,561 | 0.507 | 157 | 0 | 24 | 0.011 / 0.805 |
+| `unblink/full` | 0.901 | 0.931 | 0.786 | 89 | 4,365 | 17,941 | 4,365 | 0.311 | 149 | 0 | 24 | 0.003 / 0.220 |
+| `charlotte/default` | 0.036 | 0.071 | 0.829 | 0 | 765 | 1,526 | 968 | 0.040 | 551 | 0 | 42 | 0.000 / 0.007 |
+| `charlotte/summary` | 0.194 | 0.328 | 0.745 | 2 | 5,939 | 18,276 | 6,418 | 0.041 | — | 0 | 43 | 0.000 / 0.002 |
+| `charlotte/full` | 0.951 | 0.965 | 0.688 | 93 | 8,824 | 27,352 | 9,174 | 0.164 | 562 | 0 | 42 | 0.001 / 0.056 |
+
+Head to head, full against full:
+
+| set | pages | unblink wins | tie | Charlotte wins | mean recall unblink | mean recall Charlotte |
+|---|---|---|---|---|---|---|
+| replay-sound for both | 99 | 3 | 81 | 15 | 0.901 | 0.951 |
+| all usable-oracle | 113 | 4 | 85 | 24 | 0.839 | 0.924 |
+| the 71 pages kept from runs one and two | 71 | 1 | 60 | 10 | 0.925 | 0.962 |
+| the 42 new pages | 42 | 3 | 25 | 14 | 0.694 | 0.858 |
+
+On the pages the first two runs had, nothing moved: 0.925 against 0.962
+here, 0.930 against 0.961 in the second run (over 72 pages; `lobsters-home`
+has gone). The whole drop is the new pages, where unblink's full read scores
+0.694 to Charlotte's 0.858 (0.789 to 0.912 on the 32 of them replay-sound for
+both). That is what they were added for.
+
+Reading the losses one at a time, mostly on the new pages, they split into
+engine gaps and harness faults:
+
+| page | unblink/full | charlotte/full | cause |
+|---|---|---|---|
+| docsify-home, docsify-quickstart | 0.000 | 0.932, 0.931 | `Element.outerHTML` had no setter; docsify mounts with `el.outerHTML = html`, threw in strict mode and never fetched its content |
+| freebsd-forums | 0.556 | 0.995 | timers due together ran in a racing order; XenForo's ready queue needs `setTimeout(fn, 0)` callbacks in scheduling order, and booted without its config |
+| lit-docs | 0.873 | 0.989 | shadow roots had no `adoptedStyleSheets`, so lit.dev's playground editor threw in `createRenderRoot` (a throw the engine also swallowed, so `js_errors` did not show it) |
+| githubstatus | 0.361 | 0.979 | the render-collapse guard (ADR 0023) discarded a correct render: the page's own jQuery replaces 15 KB of incident history with a 941-byte summary, which is what Chromium shows |
+| material-angular | 0.048 | 0.870 | interrupted with "JS memory limit exceeded" in the long-lived comparison process: the memory guard's gauge counted garbage the collector had not swept yet. (`owid-life-expectancy` hit the same interrupt, but run four shows it was not what held that page down) |
+| vue-realworld | 0.113 | 0.977 | harness: Chromium records a `<link rel=prefetch>` as a 200 with an empty body, and replay answered the later script load with that empty body |
+| storybook-docs, devto-home, bbc-arabic and others | 0.885, 0.756, 0.776 | 1.000, 0.932, 0.886 | harness: the scorer counted unblink's `[image: …]` placeholders and ordered-list numbers, neither of which `innerText` shows, as text the oracle lacks |
+
+These were fixed in the separate engine-fidelity stack (one commit each, plus
+`CompressionStream`/`DecompressionStream`, which angular.dev needed and which
+moves no score because the page then needs WebAssembly). Not fixed, and
+still losses on the new pages: `swagger-petstore` and `emberobserver` (0.000,
+excused: unblink's replay lost requests), `caniuse-grid` (0.696, excused),
+`crates-home`, `crates-serde` and `hackerweb` (no tool reads them under
+replay), and `dw-persian` (0.490, a real collapse into a 57-byte shell, which
+the guard rightly discards).
+
+unblink beats Charlotte's full read on four pages here: `redoc-demo` (0.901
+against 0.000; Charlotte reads at `load`, when the page still says
+`Loading..`),
+`ionic-button` (0.991 against 0.767), `aozora-kokoro` (ruby readings, as in
+the first run) and `svelte-hn` (0.987 against 0.915). One page was unstable
+for unblink: `material-angular`'s article read scored 0.806, 0.001 and 0.806
+over three runs, most likely the memory guard firing in one of them.
+
+### Fourth run, 2026-11-28: after the engine-fidelity fixes
+
+The same corpus and harness, run against a trial merge of two stacks: this
+interaction stack and the engine-fidelity stack that fixes the run-three
+losses above. **The numbers below hold on `main` only once the engine-fidelity
+stack has merged too**; this document lives on the interaction stack, whose
+own changes touch `interact` and the tools around it, not what `read` returns.
+
+Measured 2026-11-28 · same machine · unblink v0.26.0-30-g16d505f (the trial
+merge; not a published commit) · charlotte 0.6.3 · Google Chrome for Testing
+151.0.7922.34 · 113 captured pages, all with a usable oracle, 102
+replay-sound for both tools · 3 runs, medians · tokens are o200k_base.
+
+**The scorer changed between the runs.** The engine-fidelity stack's last
+layer fixes two harness faults: replay now answers a URL recorded both as an
+empty prefetch and with a body from the body, and the scorer drops unblink's
+`[image: …]` placeholders and line-start list numbers from a tool's output
+before scoring, as `innerText` has neither. The scorer runs on every tool's
+output the same way. So a run-three-to-four delta mixes the engine (with the
+replay fix) and the scorer. Re-scoring each run's saved first-run outputs
+with both scorers separates them (these are first-run scores, not the
+three-run medians the tables report, and over all 113 pages):
+
+| configuration | run three, old scorer | run three, new scorer | run four, new scorer | scorer alone | engine and replay |
+|---|---|---|---|---|---|
+| `unblink/default` | 0.611 | 0.617 | 0.646 | +0.006 | +0.029 |
+| `unblink/article` | 0.735 | 0.744 | 0.774 | +0.008 | +0.030 |
+| `unblink/full` | 0.839 | 0.850 | 0.897 | +0.011 | +0.046 |
+| `charlotte/full` | 0.923 | 0.923 | 0.924 | −0.000 | +0.001 |
+
+About a fifth of unblink's gain is the scorer, four-fifths the engine and
+replay fixes. Charlotte's output has no placeholders, and the new scorer moved
+no Charlotte page by more than 0.006.
+
+All 113 pages:
+
+| configuration | recall | token recall | precision | pass ≥0.85 | tokens (median) | tokens (mean) | tokens as returned (median) | recall per 1k tokens | latency ms (median) | failed | lossy replay | run spread (mean / max) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `unblink/default` | 0.646 | 0.685 | 0.837 | 40 | 2,276 | 3,525 | 2,276 | 0.513 | 157 | 0 | 38 | 0.003 / 0.240 |
+| `unblink/article` | 0.773 | 0.809 | 0.825 | 62 | 2,273 | 12,293 | 2,273 | 0.511 | 152 | 0 | 38 | 0.001 / 0.060 |
+| `unblink/full` | 0.895 | 0.921 | 0.791 | 97 | 4,302 | 16,533 | 4,302 | 0.315 | 149 | 0 | 38 | 0.003 / 0.277 |
+| `charlotte/default` | 0.046 | 0.083 | 0.832 | 0 | 752 | 1,439 | 1,000 | 0.051 | 420 | 0 | 55 | 0.000 / 0.000 |
+| `charlotte/summary` | 0.215 | 0.354 | 0.731 | 2 | 5,889 | 16,929 | 6,245 | 0.044 | — | 0 | 56 | 0.000 / 0.000 |
+| `charlotte/full` | 0.924 | 0.946 | 0.658 | 101 | 8,727 | 25,126 | 8,907 | 0.156 | 425 | 0 | 55 | 0.001 / 0.109 |
+
+The 102 pages replay-sound for both tools:
+
+| configuration | recall | token recall | precision | pass ≥0.85 | tokens (median) | tokens (mean) | tokens as returned (median) | recall per 1k tokens | latency ms (median) | failed | lossy replay | run spread (mean / max) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `unblink/default` | 0.690 | 0.723 | 0.875 | 40 | 2,575 | 3,667 | 2,575 | 0.537 | 147 | 0 | 30 | 0.001 / 0.060 |
+| `unblink/article` | 0.831 | 0.860 | 0.863 | 62 | 2,573 | 13,209 | 2,573 | 0.535 | 133 | 0 | 30 | 0.001 / 0.060 |
+| `unblink/full` | 0.958 | 0.977 | 0.824 | 97 | 4,439 | 17,853 | 4,439 | 0.331 | 141 | 0 | 30 | 0.000 / 0.033 |
+| `charlotte/default` | 0.041 | 0.077 | 0.831 | 0 | 767 | 1,536 | 1,002 | 0.042 | 408 | 0 | 45 | 0.000 / 0.000 |
+| `charlotte/summary` | 0.200 | 0.336 | 0.740 | 2 | 6,067 | 18,160 | 6,534 | 0.041 | — | 0 | 46 | 0.000 / 0.000 |
+| `charlotte/full` | 0.950 | 0.966 | 0.683 | 96 | 9,162 | 27,087 | 9,313 | 0.161 | 415 | 0 | 45 | 0.000 / 0.005 |
+
+Head to head:
+
+| A | B | pages | A wins | tie | B wins | mean recall A | mean recall B | median tokens A | median tokens B | set |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `unblink/full` | `charlotte/full` | 102 | 6 | 93 | 3 | 0.958 | 0.950 | 4,439 | 9,162 | replay-sound for both |
+| `unblink/full` | `charlotte/full` | 113 | 6 | 98 | 9 | 0.895 | 0.924 | 4,302 | 8,727 | all usable-oracle |
+| `unblink/full` | `charlotte/full` | 71 | 2 | 66 | 3 | 0.946 | 0.962 | — | — | the pages kept from runs one and two |
+| `unblink/full` | `charlotte/full` | 42 | 4 | 32 | 6 | 0.808 | 0.860 | — | — | the new pages |
+| `unblink/article` | `charlotte/full` | 102 | 4 | 46 | 52 | 0.831 | 0.950 | 2,573 | 9,162 | replay-sound for both |
+| `unblink/article` | `charlotte/full` | 113 | 4 | 50 | 59 | 0.773 | 0.924 | 2,273 | 8,727 | all usable-oracle |
+| `unblink/default` | `charlotte/full` | 102 | 2 | 26 | 74 | 0.690 | 0.950 | 2,575 | 9,162 | replay-sound for both |
+| `unblink/default` | `charlotte/full` | 113 | 2 | 29 | 82 | 0.646 | 0.924 | 2,276 | 8,727 | all usable-oracle |
+| `unblink/default` | `charlotte/default` | 102 | 98 | 3 | 1 | 0.690 | 0.041 | 2,575 | 767 | replay-sound for both |
+| `unblink/default` | `charlotte/default` | 113 | 103 | 8 | 2 | 0.646 | 0.046 | 2,276 | 752 | all usable-oracle |
+
+Against run three, per configuration over all 113 pages: one default `read`
+0.610 → 0.646, article mode to the end 0.737 → 0.773, full mode
+0.839 → 0.895 (pass 90 → 97), Charlotte's full read 0.924 both times (pass
+100 → 101). Full against full went from 4 wins / 85 ties / 24 losses to
+6 / 98 / 9. On the pages replay-sound for both, unblink's full read is now
+ahead on mean recall for the first time, 0.958 against 0.950, with 6 wins
+and 3 losses, at half the tokens (a median 4,439 against 9,162). On the 42
+new pages it went from 0.694 to 0.808 (Charlotte 0.858 → 0.860); on the 32
+of them sound in run three and the 34 sound now, 0.789 → 0.934 against
+Charlotte's 0.912 both times.
+
+What moved, by cause (full mode, medians):
+
+| page | run three | run four | cause |
+|---|---|---|---|
+| docsify-quickstart | 0.000 | 0.984 | the `outerHTML` setter |
+| docsify-home | 0.000 | 0.912 | the `outerHTML` setter |
+| material-angular | 0.048 | 0.935 | the memory guard confirms a reading after a collection |
+| vue-realworld | 0.113 | 0.812 | replay: a prefetched URL answered from its body |
+| githubstatus | 0.361 | 0.990 | the collapse guard's absolute ceiling (a render is discarded only below 512 bytes) |
+| freebsd-forums | 0.556 | 0.970 | timers due together run in scheduling order (and +0.024 from the scorer) |
+| lit-docs | 0.873 | 0.974 | per-root `adoptedStyleSheets` (+0.076; +0.026 is the scorer) |
+| storybook-docs, devto-home, whatwg-dom, bbc-arabic, arstechnica-home, nextjs-learn, tagesschau, bbc-news, nuxt-home, caniuse-grid | — | +0.04 to +0.12 | the scorer alone: no change in the engine's output |
+| github-repo | 0.451 | 0.681 | not attributed; the page whose post-load fetches varied run to run in run one (0.721, 0.721, 0.510), stable here |
+| discourse-meta | 0.254 | 0.498 | not attributed, and unstable (0.756, 0.479, 0.498); still excused, the replay loses its message-bus polls |
+
+Charlotte's numbers stayed a control: its mean did not move, and its one
+large change, `ionic-button` 0.767 → 0.962, is a page whose run-three runs
+already read 0.767, 0.767 and 0.969. By the engine-fidelity stack's own
+single-page measurements, two false script errors went away without moving
+any score (`DOMTokenList.supports()` on reflected token lists, and a CSP
+report for an empty inline script), and `angular-home`, 0.724 in both runs,
+now gets past `DecompressionStream` and stops at `WebAssembly`, which goja
+does not have.
+
+The nine pages Charlotte still wins on full output, and why:
+
+- `emberobserver`, `mastodon-explore`, `swagger-petstore` (0.000 against
+  0.98, 0.96, 0.92): client-only apps that render nothing in unblink. All
+  three are excused — unblink's replay lost one to four requests the archive
+  could not answer — so the score says as much about the replay as the
+  engine; they remain the largest gap.
+- `owid-life-expectancy` (0.252 against 0.970): excused, though the two lost
+  requests are analytics posts, so the replay is an unlikely cause; the real
+  one has not been run down. The memory-guard fix did not move it.
+- `discourse-meta` (0.498 against 0.754) and `caniuse-grid` (0.739 against
+  0.971): excused, both with lost requests.
+- `vue-realworld` (0.812 against 0.977), `devto-home` (0.860 against 0.932)
+  and `d3-what` (0.945 against 1.000): the three that are replay-sound for
+  both. `devto-home` and `d3-what` pass for both tools (`d3-what` despite
+  losing 97 requests in unblink's replay); `vue-realworld` does not, and
+  what it still misses has not been run down.
+
+unblink now beats Charlotte's full read on six: `redoc-demo` and `svelte-hn`
+(as in run three), `github-repo` (0.681 against 0.500; in run one the
+difference was post-load commit messages only unblink's output had), `aozora-kokoro` (ruby), `material-angular` (0.935 against
+0.870) and `docsify-quickstart` (0.984 against 0.931).
+
+What Charlotte still wins on is fidelity where unblink cannot run the page
+— client-only apps whose boot depends on something the replay or the engine
+lacks — and nothing on cost: per 1k tokens spent unblink's full read returns
+about twice the oracle text (0.315 against 0.156), and its default `read`
+returns more than Charlotte's full read does per token (0.513).
+
 ### What was not measured
 
 - **Memory.** unblink runs in the harness process here, so its footprint is
   not separable; the footprint table above is the measurement for that.
-- **Interaction.** Charlotte's payload carries element references for
-  clicking and typing that unblink's Markdown does not; nothing here scores
-  that.
+- **Interaction.** Every configuration here is a read. Charlotte's payload
+  carries element IDs to click and type with, which unblink's Markdown does
+  not (its `controls` and `forms` tools hand out selectors instead). The
+  [tool-by-tool map](#tool-by-tool-unblink-vs-charlotte) compares the two
+  interaction surfaces qualitatively; no run scores whether an agent can
+  complete a task through either.
 - **The live web.** Bot challenges, consent walls and geo variants do not
-  exist in a replay. `phpbb-forum` (HTTP 403 at capture) and `solid-docs`
-  (unusable oracle) are scored for neither tool; `cern-first-page` was never
-  captured.
-- **Two harness errors found by the first full run were fixed before this
-  one**: Chromium's own background fetch was being counted as a lost page
+  exist in a replay. In runs one and two `phpbb-forum` (HTTP 403 at capture)
+  and `solid-docs` (unusable oracle) were scored for neither tool and
+  `cern-first-page` was never captured; the recapture for run three dropped
+  all three.
+- **Two harness errors found by the first full run were fixed before the
+  first run reported here**: Chromium's own background fetch was being counted as a lost page
   request on every Charlotte page, and the replay's font warnings were being
   charged to Charlotte's token count. `unblink/article` was added at the same
   time to separate truncation from extraction. The metrics and the margin did

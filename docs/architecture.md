@@ -1062,9 +1062,14 @@ other element has a size, and a detached `<html>`/`<body>` (DOMParser,
 with height (a scroll-spy, a sticky header) somewhere to stop: with every rect zero
 such a walk ran off the top of the tree into `document`, which has no
 `getBoundingClientRect`, and the thrown error took a hydrated page down to its error
-boundary. Scrolling is a no-op everywhere (`scrollTo`/`scroll`/`scrollBy`/
-`scrollIntoView` exist on elements and the window; `scrollTop`/`scrollLeft` accept a
-write and stay 0). Shadow DOM is **encapsulated
+boundary. Scrolling moves positions, not boxes (`internal/js/scroll.go`):
+`scrollTo`/`scroll`/`scrollBy` on the window or an element and `scrollTop`/`scrollLeft` writes move a
+position the page reads back (`scrollY`, `pageYOffset`, `scrollTop`) and fire one
+`scroll` event in the next animation frame, unclamped because there is no scroll
+range; `scrollIntoView` is still a no-op. `interact event=scroll` steps the page or
+an element down a viewport (wheel, then `scroll`/`scrollend`, then the page's
+IntersectionObservers see their targets leave and re-enter view), which is what
+infinite-scroll lists load more on. Shadow DOM is **encapsulated
 and composed** (Phase 23, ADR 0005): each shadow root is a detached subtree — page-JS
 `document.querySelector` respects the boundary — and a compose pass flattens it,
 resolving `<slot>` distribution, into the light tree so extraction still sees

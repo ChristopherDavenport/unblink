@@ -132,7 +132,14 @@ the agent via the `requests` tool); only the page-JS *read* is denied. The layer
 - **Same-Origin Policy** (ADR 0015): SOP is the default. Cross-origin *network
   reads* go through CORS; cookies are origin/domain-scoped (public-suffix jar,
   HttpOnly hidden from `document.cookie`, and `Set-Cookie` stripped from every
-  response object page JS sees — `responseObject` in `internal/js/async.go`); **Web Storage is origin-partitioned** per
+  response object page JS sees — `responseObject` in `internal/js/async.go`).
+  HttpOnly is recorded **per stored entry** (domain, path, name — `trackingJar`,
+  `internal/fetch/jar.go`), never per name: a `document.cookie` read hides exactly
+  the HttpOnly entries the URL sees, and a script write is dropped when it carries
+  `HttpOnly` or would replace or delete a live HttpOnly entry
+  (`SetCookiesFromScript`); an insecure origin cannot set, shadow or delete a
+  Secure cookie. Per-name bookkeeping is how an HttpOnly cookie leaked before
+  (CHANGELOG, Unreleased). **Web Storage is origin-partitioned** per
   session (`internal/session`). The cross-*document* half (iframes/`contentWindow`,
   `window.open`/`opener`/`frames`, `postMessage`, `document.domain`, `window.name`)
   is **moot by architecture** — single-document, one runtime per render, no
@@ -250,6 +257,26 @@ not `doFetch`).
     `createRenderRoot` crash); an interrupt is not an exception and goes to the
     diagnostics alone.
   - *`js_errors` covers the whole render*, including errors after settle began.
+  - *Per-node side state is bounded* (`internal/js/nodestate.go`): a map keyed
+    by `*html.Node` (control defaults, uncommitted edits, text selections,
+    scroll positions, dialog return values) calls `trimNodeState` after adding
+    an entry. A map key keeps its node alive, so an untrimmed map grows without
+    bound in a live session whose page keeps re-rendering its controls.
+  - *Page dialogs never block* (`internal/js/userprompts.go`): alert/confirm/
+    prompt return at once, answered by the current operation's `DialogPolicy`
+    (read at call time, so install stays page-independent) and recorded for
+    `dialogs`. The native hook `__unblinkDialog` is consumed and deleted by the
+    prelude before any page code runs; page script must never reach it.
+  - *Scrolling has positions, not layout* (`internal/js/scroll.go`): a script's
+    scroll moves a position it can read back and fires one `scroll` event in
+    the next animation frame, which (like rAF) cannot hold the settle. Only
+    `interact event=scroll` drives wheel → scroll/scrollend → IntersectionObserver
+    re-entry.
+  - *`location` keeps describing the loaded document.* The engine never commits
+    a cross-document navigation (a script's `location` write, a submit-button
+    click, Enter in a field); it reports it as `pending_navigation`. Moving
+    `location` to the target made a repeated request look like a same-document
+    change and go unreported. Only a fragment navigation stays on the page.
   - *Property state reaches extraction.* Reflected IDL attributes are
     table-driven (`internal/js/reflect.go`), `el.style` is a view over the
     `style` attribute, and a select's value is the `selected` attribute on its
@@ -307,7 +334,15 @@ not `doFetch`).
   `map`/`search`, the recent additions are `extract` (caller-directed CSS-schema
   extraction, `dom.Records`), `browse`'s `collections` (auto-proposed `extract`
   schemas, `dom.detectCollections`), and the inspection tools `requests`/
-  `console`/`cookies`. Operators narrow the advertised set with `--tools`/
+  `console`/`cookies`. `interact` is the UI-driving surface: one action or an
+  `actions` batch (≤20, each settling before the next), events incl. `type`/
+  `dblclick`/`contextmenu`/`scroll`, `keys`/`modifiers`, `wait_for`/`wait_text`,
+  a per-call `dialog` policy, and a result carrying `diff` (what the action
+  added/removed/changed, `internal/browser/interactdiff.go`), `dialogs`,
+  `actions`, `wait_met` and `scrolled`. Its targets are CSS selectors from
+  `controls` (filters `text`/`role`/`kind`) or `forms` (every field has a
+  `selector`; inputs outside any `<form>` are `formless_fields`); content-hash
+  ids stay references (ADR 0008). Operators narrow the advertised set with `--tools`/
   `--disable-tools` (presets `core`/`read-only`/`full`), and capability-unusable
   tools auto-hide (`search` without a provider; `interact`/`requests`/`console`
   under `--disable-js`).
