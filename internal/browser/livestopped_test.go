@@ -39,14 +39,14 @@ func TestInteractReportsStoppedLiveRuntime(t *testing.T) {
 	b := newRunawayBrowser(t)
 	ctx := context.Background()
 	seedSession(t, b, "s", srv.URL)
-	if _, err := b.Interact(ctx, "s", "#go", "click", "", ""); err != nil {
+	if _, err := b.Interact(ctx, browser.InteractRequest{Session: "s", Selector: "#go", Event: "click"}); err != nil {
 		t.Fatalf("first interact: %v", err)
 	}
 	var stopped *browser.Error
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		time.Sleep(300 * time.Millisecond)
-		_, err := b.Interact(ctx, "s", "#out", "hover", "", "")
+		_, err := b.Interact(ctx, browser.InteractRequest{Session: "s", Selector: "#out", Event: "hover"})
 		if errors.As(err, &stopped) && stopped.Code == browser.ErrLiveStopped {
 			break
 		}
@@ -62,7 +62,7 @@ func TestInteractReportsStoppedLiveRuntime(t *testing.T) {
 		t.Errorf("stop error should be retryable and say in-page state is lost: %+v", stopped)
 	}
 	// The retry opens a fresh runtime from the page's original bytes.
-	r, err := b.Interact(ctx, "s", "#out", "hover", "", "")
+	r, err := b.Interact(ctx, browser.InteractRequest{Session: "s", Selector: "#out", Event: "hover"})
 	if err != nil || !r.Matched {
 		t.Fatalf("interact after the stop: matched=%v err=%v", r != nil && r.Matched, err)
 	}
@@ -75,7 +75,7 @@ func TestReadReportsStoppedLiveRuntime(t *testing.T) {
 	b := newRunawayBrowser(t)
 	ctx := context.Background()
 	seedSession(t, b, "s", srv.URL)
-	if _, err := b.Interact(ctx, "s", "#go", "click", "", ""); err != nil {
+	if _, err := b.Interact(ctx, browser.InteractRequest{Session: "s", Selector: "#go", Event: "click"}); err != nil {
 		t.Fatalf("interact: %v", err)
 	}
 	deadline := time.Now().Add(20 * time.Second)

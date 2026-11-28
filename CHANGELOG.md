@@ -21,6 +21,13 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   cancelled or its writable side aborted. On `angular-home` the next error is
   `WebAssembly is not defined`, so its recall is unchanged (0.724).
 
+- **`interact` can wait for the result of its action.** New `wait_for` (CSS
+  selector), `wait_text` and `wait_timeout` parameters, the same as `read`'s,
+  hold the settle after the event open until the selector resolves or the text
+  appears, and the result reports `wait_met`. Without them, a result that
+  arrives after the page goes quiet (a debounced search, a polled job status)
+  was missing from the summary and the agent had to guess when to read again.
+
 ### Changed
 
 - **The corpus harness no longer replays prefetches as empty scripts, nor
@@ -126,6 +133,17 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   entries; cookies the URL cannot see (another path, a Secure cookie over plain
   http, the parent domain's own host-only cookie) are kept. `cleared` is the
   number actually removed.
+
+- **`read` with a session and `wait_for`/`wait_text` but no `url` now waits.**
+  It returned a snapshot of the session's current page at once, and `wait_met`
+  described the earlier navigation's wait. It now waits on the page's live
+  JavaScript runtime, opening it if no `interact` had yet, and reports this
+  call's `wait_met`.
+
+- **`wait_text` is met only by text on the page.** The condition matched the
+  document's whole text content, so the script that would later render the text
+  (or a `hidden` or `display:none` element holding it) satisfied the wait
+  immediately and the read returned before the content existed.
 
 ## v0.26.0 — 2026-11-28
 

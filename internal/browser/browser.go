@@ -600,6 +600,19 @@ func (r Request) renderOpts() renderOpts {
 	return ro
 }
 
+// withWaitResult returns a copy of p whose diagnostics report this call's wait,
+// leaving the session's stored page (and any earlier navigation's wait) alone.
+func withWaitResult(p *page.Page, met bool) *page.Page {
+	np := *p
+	var d page.RenderDiag
+	if p.RenderDiag != nil {
+		d = *p.RenderDiag
+	}
+	d.WaitRequested, d.WaitMet = true, met
+	np.RenderDiag = &d
+	return &np
+}
+
 // resolve produces the page a request targets, navigating and recording history
 // when a session and URL are given.
 func (b *Browser) resolve(ctx context.Context, req Request) (*page.Page, *session.Session, error) {
@@ -613,12 +626,37 @@ func (b *Browser) resolve(ctx context.Context, req Request) (*page.Page, *sessio
 			if cur == nil {
 				return nil, sess, errNoCurrentPage(req.SessionID)
 			}
+			// A wait on the current page is a wait on its live runtime: without one
+			// there is nothing running to deliver the content, so open it (as the
+			// first interact would) rather than ignore the condition.
+			lc := sess.Live()
+			wait := req.renderOpts().wait
+			if wait != nil && lc == nil && b.liveEngine != nil && cur.Kind == page.KindHTML {
+				var err error
+				if lc, err = b.ensureLive(ctx, sess); err != nil {
+					return nil, sess, err
+				}
+			}
 			// If a live runtime is driving this page, refresh from a fresh snapshot so
 			// reads reflect interactions and background timer/fetch activity.
-			if lc := sess.Live(); lc != nil {
+			if lc != nil {
+				var met bool
+				if wait != nil {
+					var err error
+					met, err = lc.Wait(ctx, *wait, req.WaitTimeout)
+					if errors.Is(err, js.ErrRunaway) {
+						return b.liveStopped(sess, lc), sess, nil
+					}
+					if err != nil {
+						return nil, sess, err
+					}
+				}
 				refreshed, err := b.refreshFromLive(ctx, sess, lc)
 				if err != nil {
 					return nil, sess, err
+				}
+				if wait != nil {
+					refreshed = withWaitResult(refreshed, met)
 				}
 				return refreshed, sess, nil
 			}
@@ -1787,18 +1825,39 @@ type InteractResult struct {
 	// current page from here on, as Summary shows — is that live DOM, not the
 	// content earlier reads returned.
 	RenderWasDiscarded bool `json:"render_was_discarded,omitempty"`
+	// WaitMet is set only when the call carried wait_for/wait_text: true if the
+	// condition held before the settle ended, false if the budget elapsed first
+	// (the content the agent waited for is likely missing from Summary).
+	WaitMet *bool `json:"wait_met,omitempty"`
 }
 
-// Interact dispatches a DOM event (event, default "click") at selector on the
-// session's current page and runs its JavaScript so handlers fire and mutate the
-// DOM, then snapshots the updated page. value, when given, is written to the target
-// form control before the event fires.
+// InteractRequest is one interact call. Selector and Session are required; Event
+// defaults to "click". Value, when given, is written to the target form control
+// before the event fires; Key is the key for keydown/keyup/keypress.
+// WaitFor/WaitText hold the post-action settle open until the selector resolves
+// and/or the text appears, within WaitTimeout (0: the engine's render budget;
+// capped at 30s like read's).
+type InteractRequest struct {
+	Session     string
+	Selector    string
+	Event       string
+	Value       string
+	Key         string
+	WaitFor     string
+	WaitText    string
+	WaitTimeout time.Duration
+}
+
+// Interact dispatches a DOM event (default "click") at the request's selector on
+// the session's current page and runs its JavaScript so handlers fire and mutate
+// the DOM, then snapshots the updated page.
 //
 // The session holds a persistent JS runtime (opened lazily on first interact), so
 // state — listeners, timers, variables, fetched data — survives across calls; there
 // is no replay. Requires WithJS; the flat-DOM model lets frameworks hydrate, so the
 // handlers they attach fire on dispatch. Never navigates.
-func (b *Browser) Interact(ctx context.Context, sessionID, selector, event, value, key string) (*InteractResult, error) {
+func (b *Browser) Interact(ctx context.Context, req InteractRequest) (*InteractResult, error) {
+	sessionID, selector := req.Session, req.Selector
 	if b.liveEngine == nil {
 		return nil, errf(ErrJSRequired, "interact requires JavaScript; start the server with --js")
 	}
@@ -1814,7 +1873,7 @@ func (b *Browser) Interact(ctx context.Context, sessionID, selector, event, valu
 		return nil, errNoCurrentPage(sessionID)
 	}
 
-	event = strings.TrimSpace(event)
+	event := strings.TrimSpace(req.Event)
 	if event == "" {
 		event = "click"
 	}
@@ -1832,7 +1891,10 @@ func (b *Browser) Interact(ctx context.Context, sessionID, selector, event, valu
 	// under-report). A freshly opened runtime replays scripts before v0 is
 	// read, so first-interact bracketing still covers only the dispatch.
 	v0, v0err := lc.DOMVersion(ctx)
-	res, err := lc.Dispatch(ctx, js.Action{Selector: selector, Type: event, Value: value, Key: key})
+	res, err := lc.Dispatch(ctx, js.Action{
+		Selector: selector, Type: event, Value: req.Value, Key: req.Key,
+		WaitFor: req.WaitFor, WaitText: req.WaitText, WaitTimeout: req.WaitTimeout,
+	})
 	if errors.Is(err, js.ErrRunaway) {
 		b.liveStopped(sess, lc)
 		return nil, errLiveStopped(sessionID)
@@ -1858,7 +1920,7 @@ func (b *Browser) Interact(ctx context.Context, sessionID, selector, event, valu
 		return nil, errLiveStopped(sessionID)
 	}
 
-	return &InteractResult{
+	out := &InteractResult{
 		Summary:            summarize(np),
 		Selector:           selector,
 		Event:              event,
@@ -1868,7 +1930,12 @@ func (b *Browser) Interact(ctx context.Context, sessionID, selector, event, valu
 		JSErrors:           capErrors(res.Errors),
 		PendingNavigation:  nav,
 		RenderWasDiscarded: wasDiscarded,
-	}, nil
+	}
+	if req.WaitFor != "" || req.WaitText != "" {
+		met := res.WaitMet
+		out.WaitMet = &met
+	}
+	return out, nil
 }
 
 // ensureLive returns the session's live JS runtime, opening one from the current

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/christopherdavenport/unblink/internal/browser"
@@ -180,6 +181,47 @@ document.getElementById('q').addEventListener('keydown', function (e) {
   }
 });
 </script></body></html>`)
+		}), nil
+	}
+}
+
+// polledStatusHost serves a job page whose Start button polls /status every
+// 150ms; the fourth poll reports done and the page renders the result. The gaps
+// between polls outlast the settle's quiet window, so only interact's wait_for
+// holds the settle until the result exists.
+func polledStatusHost() Host {
+	return func() (http.Handler, error) {
+		var polls atomic.Int32
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/":
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = io.WriteString(w, `<!doctype html><html><body>
+<h1>Export</h1><button id="start">Start export</button><div id="status">idle</div>
+<script>
+document.getElementById('start').addEventListener('click', function () {
+  document.getElementById('status').textContent = 'working';
+  var id = setInterval(function () {
+    fetch('/status').then(function (r) { return r.text(); }).then(function (s) {
+      if (s !== 'done' || document.getElementById('result')) return;
+      clearInterval(id);
+      var p = document.createElement('p');
+      p.id = 'result';
+      p.textContent = 'polled-result-sentinel: the export finished after several status polls, and the page rendered this result paragraph.';
+      document.body.appendChild(p);
+    });
+  }, 150);
+});
+</script></body></html>`)
+			case "/status":
+				if polls.Add(1) >= 4 {
+					_, _ = io.WriteString(w, "done")
+				} else {
+					_, _ = io.WriteString(w, "pending")
+				}
+			default:
+				http.NotFound(w, r)
+			}
 		}), nil
 	}
 }
@@ -1094,6 +1136,26 @@ func cases() []Case {
 			Scorers: []Scorer{
 				InteractChanged(2, true),
 				Recall(3, "keydown-results-sentinel", "pomegranate"),
+			},
+			Floor:    0.9,
+			MustPass: true,
+		},
+		{
+			// Click, then wait for a result the page polls for: interact's wait_for
+			// holds the settle across the polls, and wait_met says the result arrived.
+			Name:    "interact-wait-polled-result",
+			Host:    polledStatusHost(),
+			Browser: []browser.Option{browser.WithJS(3 * time.Second), browser.WithJSAllowPrivate(true)},
+			Steps: []Step{
+				{Tool: "session", Args: map[string]any{"action": "new", "session": "pw"}},
+				{Tool: "browse", Path: "/", Args: map[string]any{"session": "pw"}},
+				{Tool: "interact", Args: map[string]any{"session": "pw", "selector": "#start", "wait_for": "#result"}},
+				{Tool: "read", Args: map[string]any{"session": "pw", "use_current": true, "mode": "full"}},
+			},
+			Scorers: []Scorer{
+				InteractChanged(2, true),
+				WaitMet(2, true),
+				Recall(3, "polled-result-sentinel"),
 			},
 			Floor:    0.9,
 			MustPass: true,

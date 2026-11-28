@@ -126,7 +126,7 @@ func TestInternalsSemanticsReachFormsAndControls(t *testing.T) {
 		res.Regions[0].Label != "Account menu" || res.Regions[0].Links != 1 {
 		t.Errorf("browse counts = %+v regions = %+v; want 2 controls and the internals-declared landmark", res.Counts, res.Regions)
 	}
-	if _, err := b.Interact(ctx, sid, "#dark", "click", "", ""); err != nil {
+	if _, err := b.Interact(ctx, browser.InteractRequest{Session: sid, Selector: "#dark", Event: "click"}); err != nil {
 		t.Fatalf("interact: %v", err)
 	}
 	controls, err = b.Controls(ctx, browser.Request{SessionID: sid, UseCurrent: true})

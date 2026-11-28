@@ -248,7 +248,7 @@ func TestRenderCollapseSessionAndInteract(t *testing.T) {
 		t.Fatalf("session read: discarded=%v, want the server page:\n%s", before.RenderDiscarded, before.Markdown)
 	}
 
-	ir, err := b.Interact(ctx, "s", "#retry", "click", "", "")
+	ir, err := b.Interact(ctx, browser.InteractRequest{Session: "s", Selector: "#retry", Event: "click"})
 	if err != nil {
 		t.Fatalf("interact: %v", err)
 	}
@@ -274,7 +274,7 @@ func TestRenderCollapseSessionAndInteract(t *testing.T) {
 	}
 
 	// The second interact acts on the same DOM reads now return: nothing to flag.
-	ir2, err := b.Interact(ctx, "s", "#retry", "click", "", "")
+	ir2, err := b.Interact(ctx, browser.InteractRequest{Session: "s", Selector: "#retry", Event: "click"})
 	if err != nil {
 		t.Fatalf("interact 2: %v", err)
 	}

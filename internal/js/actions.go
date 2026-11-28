@@ -2,6 +2,7 @@ package js
 
 import (
 	"strings"
+	"time"
 
 	"golang.org/x/net/html"
 )
@@ -21,9 +22,11 @@ type Action struct {
 
 	// WaitFor/WaitText, when set, hold the post-dispatch settle open until the
 	// selector resolves and/or the text appears (or the budget elapses), so an agent
-	// can "click, then wait for the result".
-	WaitFor  string
-	WaitText string
+	// can "click, then wait for the result". WaitTimeout overrides the settle
+	// budget for this action (0: the context's default; capped like a render's).
+	WaitFor     string
+	WaitText    string
+	WaitTimeout time.Duration
 }
 
 // eventShape maps an action type to (bubbles, cancelable) per the DOM spec for

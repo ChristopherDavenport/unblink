@@ -49,8 +49,30 @@ func (w *WaitCondition) satisfied(b *bridge, doc *html.Node) bool {
 	if w.Selector != "" && b.queryPierce(doc, w.Selector) == nil {
 		return false
 	}
-	if w.Text != "" && !strings.Contains(textContent(doc), w.Text) && !strings.Contains(b.shadowText(doc), w.Text) {
+	if w.Text != "" && !strings.Contains(renderedText(doc), w.Text) && !strings.Contains(b.shadowText(doc), w.Text) {
 		return false
 	}
 	return true
+}
+
+// renderedText is the text a reader of the page would see: textContent without
+// the subtrees a browser does not render (script and style source, templates,
+// hidden and display:none elements). Matching textContent let a wait_text gate
+// be met at once by the string the script that later renders it carries.
+func renderedText(n *html.Node) string {
+	var sb strings.Builder
+	var walk func(*html.Node)
+	walk = func(nd *html.Node) {
+		if notRendered(nd) {
+			return
+		}
+		if nd.Type == html.TextNode {
+			sb.WriteString(nd.Data)
+		}
+		for c := nd.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(n)
+	return sb.String()
 }

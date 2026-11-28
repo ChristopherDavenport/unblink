@@ -54,7 +54,7 @@ type readArgs struct {
 	PreferMarkdown *bool `json:"prefer_markdown,omitempty" jsonschema:"choose which version of the page to fetch. true: ask the site for its own Markdown version (Accept: text/markdown). If the site has one it is returned as-is with kind=markdown — written by the site for agents, usually far fewer tokens, no JavaScript run — but it may differ from what a browser shows, mode=article/full do not apply, and that page has no DOM (links/forms/click/data/extract see nothing on it). If the site has none you get the normal HTML read. false: fetch the normal HTML page, e.g. to re-read a url you first got as Markdown, or before using DOM tools. Omit to use the server default. Works with or without a session, but only when navigating to a url with format=markdown and no wait_for/wait_text; it cannot change a session's current page (use_current) — pass the url again"`
 	// wait_for/wait_text let an agent block the JS render until the content it wants
 	// has hydrated (both imply render=true and need the server started with --js).
-	WaitFor     string `json:"wait_for,omitempty" jsonschema:"CSS selector to wait for in the rendered DOM before returning; forces the JS render even if render=false. wait_met in the result reports whether it appeared"`
+	WaitFor     string `json:"wait_for,omitempty" jsonschema:"CSS selector to wait for in the rendered DOM before returning; forces the JS render even if render=false. With a session and no url, waits on the session's live page. wait_met in the result reports whether it appeared"`
 	WaitText    string `json:"wait_text,omitempty" jsonschema:"visible-text substring to wait for in the rendered DOM before returning; forces the JS render even if render=false"`
 	WaitTimeout int    `json:"wait_timeout,omitempty" jsonschema:"seconds to wait for wait_for/wait_text before giving up (default ~5s, capped at 30s)"`
 	// One-shot credentials for a stateless fetch (no session), scoped to url's origin.
@@ -506,10 +506,22 @@ type interactArgs struct {
 	Event    string `json:"event,omitempty" jsonschema:"interaction to dispatch: click (default; a full press gesture that activates press/pointer-based widgets), hover, focus, input, change, keydown, keyup, keypress, or submit"`
 	Value    string `json:"value,omitempty" jsonschema:"value to set on a form control before dispatching (for input/change, or to type text before a keydown)"`
 	Key      string `json:"key,omitempty" jsonschema:"key to press for event=keydown/keyup/keypress, e.g. Enter, Escape, Tab, ArrowDown, or a single character (defaults to Enter); Enter on a control inside a form submits it"`
+	// wait_for/wait_text mirror read's: hold the post-action settle open for content
+	// the action triggers later (a debounced search, a polled status, a slow fetch).
+	WaitFor     string `json:"wait_for,omitempty" jsonschema:"CSS selector to wait for in the live DOM after the action before returning. wait_met in the result reports whether it appeared"`
+	WaitText    string `json:"wait_text,omitempty" jsonschema:"visible-text substring to wait for in the live DOM after the action before returning"`
+	WaitTimeout int    `json:"wait_timeout,omitempty" jsonschema:"seconds to wait for wait_for/wait_text before giving up (default ~5s, capped at 30s)"`
 }
 
 func (s *Server) handleInteract(ctx context.Context, _ *mcp.CallToolRequest, args interactArgs) (*mcp.CallToolResult, browser.InteractResult, error) {
-	r, err := s.browser.Interact(ctx, args.Session, args.Selector, args.Event, args.Value, args.Key)
+	req := browser.InteractRequest{
+		Session: args.Session, Selector: args.Selector, Event: args.Event, Value: args.Value, Key: args.Key,
+		WaitFor: args.WaitFor, WaitText: args.WaitText,
+	}
+	if args.WaitTimeout > 0 {
+		req.WaitTimeout = time.Duration(args.WaitTimeout) * time.Second
+	}
+	r, err := s.browser.Interact(ctx, req)
 	if err != nil {
 		return errorResult(err), browser.InteractResult{}, nil
 	}

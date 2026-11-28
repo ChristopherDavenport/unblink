@@ -82,6 +82,9 @@ type LiveContext interface {
 	// Dispatch fires one synthetic DOM event and settles, honoring any wait
 	// condition carried on the action.
 	Dispatch(ctx context.Context, action Action) (DispatchResult, error)
+	// Wait lets the page run until cond holds and the page settles, or timeout
+	// elapses (0: the context's budget), and reports whether cond held.
+	Wait(ctx context.Context, cond WaitCondition, timeout time.Duration) (bool, error)
 	// Snapshot serializes the current live DOM to HTML bytes plus the DOM
 	// mutation version the bytes correspond to (both captured in one on-loop
 	// job, atomic with respect to JS/timer mutations).
@@ -324,7 +327,7 @@ func (c *Context) Dispatch(ctx context.Context, action Action) (DispatchResult, 
 	// runActions, so the result is handed over atomically rather than read out of
 	// the action it is still writing.
 	var matched atomic.Bool
-	err := c.run(ctx, true, cond, &st, func(*goja.Runtime) {
+	err := c.runBudget(ctx, c.budget(action.WaitTimeout), true, cond, &st, func(*goja.Runtime) {
 		// Each dispatch is one agent action; give it a fresh download budget so a
 		// long-lived live session isn't starved by a cumulative cap (the one-shot
 		// render path gets a new transport per call, so this only matters here).
@@ -343,6 +346,25 @@ func (c *Context) Dispatch(ctx context.Context, action Action) (DispatchResult, 
 		}
 	})
 	return res, err
+}
+
+// Wait holds a settle open on the live page, with no action, until cond holds
+// (or the budget elapses): a read of a session's current page that asks for
+// wait_for/wait_text gives the page's own timers and fetches the time to deliver.
+func (c *Context) Wait(ctx context.Context, cond WaitCondition, timeout time.Duration) (bool, error) {
+	var st settleStats
+	err := c.runBudget(ctx, c.budget(timeout), true, &cond, &st, func(*goja.Runtime) {})
+	return st.met, err
+}
+
+// budget is the settle budget for one operation: the context's default, or a
+// caller's override capped like a render's (maxRenderBudget) so a wait_timeout
+// cannot hold the session's runtime indefinitely.
+func (c *Context) budget(override time.Duration) time.Duration {
+	if override <= 0 {
+		return c.timeout
+	}
+	return min(override, maxRenderBudget)
 }
 
 // Snapshot serializes the live document tree to HTML bytes on the loop
@@ -423,6 +445,11 @@ func (c *Context) Close() {
 // (with an optional wait condition + met out-param), under a wall-clock cap enforced
 // via vm.Interrupt. Operations are serialized.
 func (c *Context) run(ctx context.Context, waitSettle bool, cond *WaitCondition, stats *settleStats, fn func(vm *goja.Runtime)) error {
+	return c.runBudget(ctx, c.timeout, waitSettle, cond, stats, fn)
+}
+
+// runBudget is run with an explicit settle budget (the hard cap follows it).
+func (c *Context) runBudget(ctx context.Context, budget time.Duration, waitSettle bool, cond *WaitCondition, stats *settleStats, fn func(vm *goja.Runtime)) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.runaway.Load() {
@@ -461,7 +488,7 @@ func (c *Context) run(ctx context.Context, waitSettle bool, cond *WaitCondition,
 		c.wdMu.Unlock()
 		fn(vm)
 		if waitSettle {
-			settlePoll(vm, c.loop, c.bridge, c.timeout, cond, stats, closeDone)
+			settlePoll(vm, c.loop, c.bridge, budget, cond, stats, closeDone)
 		} else {
 			closeDone()
 		}
@@ -496,7 +523,7 @@ func (c *Context) run(ctx context.Context, waitSettle bool, cond *WaitCondition,
 		return errContextClosed
 	}
 
-	hard := time.NewTimer(c.timeout + settleGrace)
+	hard := time.NewTimer(budget + settleGrace)
 	defer hard.Stop()
 	select {
 	case <-stop:

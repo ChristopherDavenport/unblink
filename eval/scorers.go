@@ -769,7 +769,8 @@ func RenderPresence(plainAt int, absent []string, renderAt int, present []string
 	}}
 }
 
-// WaitMet asserts a read's wait_met flag — the outcome of a wait_for/wait_text gate.
+// WaitMet asserts a read's or an interact's wait_met flag — the outcome of a
+// wait_for/wait_text gate (both results carry it under the same name).
 func WaitMet(at int, want bool) Scorer {
 	return Scorer{Name: "wait-met", Axis: AxisRender, Fn: func(tr *Transcript) (float64, string) {
 		r, why, ok := resultAt(tr, at)

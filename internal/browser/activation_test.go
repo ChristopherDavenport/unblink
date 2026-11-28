@@ -38,7 +38,7 @@ func TestInteractClickActivatesCheckboxesAndRadios(t *testing.T) {
 
 	click := func(sel string) {
 		t.Helper()
-		if _, err := b.Interact(ctx, "s", sel, "click", "", ""); err != nil {
+		if _, err := b.Interact(ctx, browser.InteractRequest{Session: "s", Selector: sel, Event: "click"}); err != nil {
 			t.Fatalf("interact %s: %v", sel, err)
 		}
 	}

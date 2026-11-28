@@ -168,7 +168,7 @@ func TestShadowFormAssociatedElementsAreNotOwnedByOuterForm(t *testing.T) {
 	if _, err := b.Browse(ctx, browser.Request{SessionID: sid, URL: srv.URL, Render: true}); err != nil {
 		t.Fatalf("browse: %v", err)
 	}
-	if _, err := b.Interact(ctx, sid, "#poke", "click", "", ""); err != nil {
+	if _, err := b.Interact(ctx, browser.InteractRequest{Session: sid, Selector: "#poke", Event: "click"}); err != nil {
 		t.Fatalf("interact: %v", err)
 	}
 	content, err := b.Read(ctx, browser.Request{SessionID: sid, UseCurrent: true}, "full", 6000, "")
@@ -245,7 +245,7 @@ func TestLiveSnapshotRestoresPageAuthoredMarkers(t *testing.T) {
 	}
 	// Two snapshots (one per interact) before the page looks at itself.
 	for _, sel := range []string{"#poke", "#poke", "#probe"} {
-		if _, err := b.Interact(ctx, sid, sel, "click", "", ""); err != nil {
+		if _, err := b.Interact(ctx, browser.InteractRequest{Session: sid, Selector: sel, Event: "click"}); err != nil {
 			t.Fatalf("interact %s: %v", sel, err)
 		}
 	}
