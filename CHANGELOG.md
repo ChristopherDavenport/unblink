@@ -87,6 +87,7 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   `event=input` write, and a shortcut such as Control+Enter could not be sent.
   A typed field fires `change` when the edit is committed, on Enter or when
   focus leaves it, not per key.
+
 - **`interact` runs several actions in one call.** New `actions` takes up to
   20 actions, each with the single-action fields (`selector`, `event`,
   `value`, `values`, `key`, `keys`, `modifiers`, `clear`, `press_enter`), and
@@ -222,6 +223,25 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   submission; a browser submits only from an `<input>`. A printable key's
   `keypress` now also fires before the character is inserted, not after, and
   a script that assigns `.value` moves the caret to the end of the new value.
+
+- **A click on a submit button submits the form.** Activation behaviour covered
+  only checkboxes, radio buttons and labels, so `interact` clicking "Sign in" or
+  `button.click()` fired the click and nothing else. An uncanceled click on a
+  submit button (a `<button>` of the default type, `<input type=submit|image>`,
+  including one outside the form that names it with `form="id"`) now submits
+  its form the way `requestSubmit` does: a `submit` event whose `submitter` is
+  the button, the button's `name=value` and `formaction`/`formmethod`/
+  `formnovalidate`, and the result in `pending_navigation`. A reset button
+  resets the form, restoring native controls to their state before their first
+  change (`form.reset()` used to leave them as they were); a click on a
+  details' `<summary>` toggles it and fires `toggle`. Disabled controls get no
+  mouse events or click. On the keyboard, Enter on a button or link and Space
+  on a button or checkbox click it, Enter in a text field clicks the form's
+  default button when there is one, Tab and Shift+Tab move focus through the
+  page's tab order (positive `tabindex` first; disabled, hidden and
+  `tabindex=-1` elements skipped; one stop per radio group) with blur, focus
+  and the field's pending `change`, and a number field refuses characters that
+  are not part of a number. `requestSubmit(submitter)` takes its argument.
 
 ## v0.26.0 — 2026-11-28
 

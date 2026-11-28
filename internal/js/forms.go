@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/dop251/goja"
 	"golang.org/x/net/html"
 )
 
@@ -101,10 +102,22 @@ func controlValue(n *html.Node) string {
 
 // serializeForm builds the successful-controls name/value set per the HTML form
 // submission algorithm (skips unnamed/disabled controls, unchecked checkboxes and
-// radios, and non-submitting button/reset types).
-func (b *bridge) serializeForm(form *html.Node) url.Values {
+// radios, and buttons other than the submitter, which contributes its own
+// name=value — name.x/name.y for an image button, which has no click point here).
+func (b *bridge) serializeForm(form, submitter *html.Node) url.Values {
 	vals := url.Values{}
 	for _, c := range b.formControls(form) {
+		if c == submitter {
+			if name := getAttr(c, "name"); name != "" {
+				if strings.EqualFold(getAttr(c, "type"), "image") {
+					vals.Add(name+".x", "0")
+					vals.Add(name+".y", "0")
+				} else {
+					vals.Add(name, getAttr(c, "value"))
+				}
+			}
+			continue
+		}
 		if b.isFACE(c) {
 			// A form-associated custom element contributes its setFormValue entries
 			// (a File as its filename, per the urlencoded encoding algorithm).
@@ -151,29 +164,47 @@ func (b *bridge) serializeForm(form *html.Node) url.Values {
 // the action as-is. Recorded via navigate() so it lands in pendingNav like any other
 // JS navigation.
 func (b *bridge) submitForm(form *html.Node, fireEvent bool) {
+	b.submitFormBy(form, nil, fireEvent)
+}
+
+// submitFormBy is submitForm with a submitter: the submit button that was
+// activated (nil for form.submit(), implicit submission with no submit button,
+// or requestSubmit() without an argument). The submitter is the submit event's
+// submitter, its formaction/formmethod/formnovalidate override the form's, and
+// its name=value is part of the submitted data.
+func (b *bridge) submitFormBy(form, submitter *html.Node, fireEvent bool) {
 	if form == nil || form.Data != "form" {
 		return
 	}
+	attr := func(formAttr, override string) string {
+		if submitter != nil && hasAttr(submitter, override) {
+			return getAttr(submitter, override)
+		}
+		return getAttr(form, formAttr)
+	}
 	// requestSubmit() validates interactively first (unless novalidate): an invalid
 	// form-associated custom element fires `invalid` and blocks the submission.
-	if fireEvent && !hasAttr(form, "novalidate") && !b.validateForm(form) {
+	novalidate := hasAttr(form, "novalidate") || (submitter != nil && hasAttr(submitter, "formnovalidate"))
+	if fireEvent && !novalidate && !b.validateForm(form) {
 		return
 	}
-	if fireEvent && !b.fireSubmitEvent(form) {
+	if fireEvent && !b.fireSubmitEvent(form, submitter) {
 		return // canceled
 	}
-	action := getAttr(form, "action")
-	resolved := b.resolveNav(action) // action="" resolves to the current URL
+	resolved := b.resolveNav(attr("action", "formaction")) // action="" resolves to the current URL
 	if resolved == nil {
 		return
 	}
 	target := *resolved // copy: resolveNav("") aliases currentURL, which navigate() reads
-	method := strings.ToUpper(getAttr(form, "method"))
+	method := strings.ToUpper(attr("method", "formmethod"))
+	if method == "DIALOG" {
+		return // closes a dialog; no navigation
+	}
 	if method == "" {
 		method = "GET"
 	}
 	if method == "GET" {
-		target.RawQuery = b.serializeForm(form).Encode()
+		target.RawQuery = b.serializeForm(form, submitter).Encode()
 		target.Fragment = "" // a GET submit drops any fragment
 	}
 	b.navigate(target.String())
@@ -183,7 +214,53 @@ func (b *bridge) submitForm(form *html.Node, fireEvent bool) {
 // returning false if submission was canceled: preventDefault was called, or the
 // form's onsubmit handler (property or content attribute, run by the dispatch
 // like any other listener) returned false.
-func (b *bridge) fireSubmitEvent(form *html.Node) bool {
+func (b *bridge) fireSubmitEvent(form, submitter *html.Node) bool {
 	ev := b.newEvent("submit", true, true, b.wrap(form))
+	if submitter != nil {
+		_ = ev.js.Set("submitter", b.wrap(submitter))
+	} else {
+		_ = ev.js.Set("submitter", goja.Null())
+	}
 	return b.dispatchOnNode(form, ev) && !ev.defaultPrevented
+}
+
+// requestSubmitter checks requestSubmit's optional submitter argument: it must
+// be a submit button (else TypeError) whose form owner is form (else
+// NotFoundError). Undefined or null is no submitter.
+func (b *bridge) requestSubmitter(form *html.Node, arg goja.Value) *html.Node {
+	if goja.IsUndefined(arg) || goja.IsNull(arg) {
+		return nil
+	}
+	s := b.unwrap(arg)
+	if s == nil || buttonKind(s) != "submit" {
+		panic(b.vm.NewTypeError("Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not a submit button."))
+	}
+	if b.formOwner(s) != form {
+		b.throwDOMException("NotFoundError", "The specified element is not owned by this form element.")
+	}
+	return s
+}
+
+// defaultButton is a form's default button: its first submit button in tree
+// order, which implicit submission (Enter in a field) activates.
+func (b *bridge) defaultButton(form *html.Node) *html.Node {
+	for _, c := range b.formControls(form) {
+		if buttonKind(c) == "submit" {
+			return c
+		}
+	}
+	return nil
+}
+
+// implicitSubmit is Enter in a form's text field: a click on the default button
+// when there is one (nothing at all when it is disabled), else a submission
+// with no submitter.
+func (b *bridge) implicitSubmit(form *html.Node) {
+	if btn := b.defaultButton(form); btn != nil {
+		if !controlDisabled(btn) {
+			b.syntheticClick(btn)
+		}
+		return
+	}
+	b.submitForm(form, true)
 }

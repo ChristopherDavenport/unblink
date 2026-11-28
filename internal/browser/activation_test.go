@@ -99,3 +99,22 @@ func TestInteractClickActivatesCheckboxesAndRadios(t *testing.T) {
 		t.Errorf("after second clicks: news=%v plan=pro=%v, want false/true", got["news"], got["plan=pro"])
 	}
 }
+
+// A click on a submit button submits the form: interact reports the
+// submission as pending_navigation, carrying the fields and the button's own
+// name=value, and never navigates itself.
+func TestInteractClickSubmitButtonReportsNavigation(t *testing.T) {
+	srv := serveHTML(t, `<html><body><main><h1>Search</h1><form action="/find">
+		<input name="q" value="kiwi"><button name="go" value="1">Search</button></form></main></body></html>`)
+	b := newJSBrowser(t)
+	ctx := context.Background()
+	seedSession(t, b, "s", srv.URL)
+	res, err := b.Interact(ctx, browser.InteractRequest{Session: "s", Selector: "button"})
+	if err != nil {
+		t.Fatalf("interact: %v", err)
+	}
+	if !strings.Contains(res.PendingNavigation, "/find?") || !strings.Contains(res.PendingNavigation, "q=kiwi") ||
+		!strings.Contains(res.PendingNavigation, "go=1") {
+		t.Errorf("pending_navigation = %q, want /find with q=kiwi&go=1", res.PendingNavigation)
+	}
+}

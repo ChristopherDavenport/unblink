@@ -283,14 +283,26 @@ func (b *bridge) pressChord(n *html.Node, c keyChord, base Modifiers) {
 // Backspace/Delete, select all for Control/Meta+A, a line break in a textarea
 // or commit + implicit submission for Enter in an input; then keyup. A
 // canceled keydown skips keypress and the default action; a canceled keypress
-// or beforeinput skips the edit.
+// or beforeinput skips the edit. Tab moves focus, and keyup then goes to the
+// element focus moved to. Enter on a button or link, and Space (on keyup) on
+// a button, checkbox or radio button, activate it with a click.
 func (b *bridge) pressKey(n *html.Node, info keyInfo, mods Modifiers) {
 	if !b.dispatchOnNode(n, b.keyEvent("keydown", info, n, mods)) {
 		b.dispatchOnNode(n, b.keyEvent("keyup", info, n, mods))
 		return
 	}
 	text := isTextEntry(n) && !hasAttr(n, "readonly") && !controlDisabled(n)
+	spaceClick := false
 	switch {
+	case info.key == "Tab" && !mods.Ctrl && !mods.Alt && !mods.Meta:
+		b.moveFocus(n, mods.Shift)
+		up := b.activeEl
+		if up == nil {
+			up = b.bodyNode()
+		}
+		if up != nil {
+			n = up
+		}
 	case info.key == "Backspace" || info.key == "Delete":
 		if text {
 			b.deleteText(n, info.key == "Backspace")
@@ -304,20 +316,102 @@ func (b *bridge) pressKey(n *html.Node, info keyInfo, mods Modifiers) {
 			switch {
 			case n.Data == "textarea" && text:
 				b.insertText(n, "\n", "insertLineBreak")
+			case enterActivates(n):
+				b.syntheticClick(n)
 			case n.Data == "input":
 				// Enter commits a text field's edit (change), then submits its form.
 				b.commitChange(n)
 				if form := b.formOwner(n); form != nil {
-					b.submitForm(form, true)
+					b.implicitSubmit(form)
 				}
 			}
 		}
 	case info.printable && !mods.suppressesText():
-		if b.dispatchOnNode(n, b.keyEvent("keypress", info, n, mods)) && text {
-			b.insertText(n, info.char, "insertText")
+		if b.dispatchOnNode(n, b.keyEvent("keypress", info, n, mods)) {
+			switch {
+			case text:
+				if !b.numberRejects(n, info.char) { // a number field takes no letters: nothing is inserted, no input fires
+					b.insertText(n, info.char, "insertText")
+				}
+			case info.char == " " && spaceActivates(n):
+				spaceClick = true
+			}
 		}
 	}
-	b.dispatchOnNode(n, b.keyEvent("keyup", info, n, mods))
+	if b.dispatchOnNode(n, b.keyEvent("keyup", info, n, mods)) && spaceClick && b.isConnected(n) {
+		b.syntheticClick(n)
+	}
+}
+
+// enterActivates reports whether Enter on n clicks it: a button (any type) or
+// a link.
+func enterActivates(n *html.Node) bool {
+	switch n.Data {
+	case "button":
+		return true
+	case "a", "area":
+		return hasAttr(n, "href")
+	case "input":
+		switch strings.ToLower(getAttr(n, "type")) {
+		case "submit", "reset", "button", "image":
+			return true
+		}
+	}
+	return false
+}
+
+// spaceActivates reports whether Space on n clicks it: a button, or a
+// checkbox or radio button (which Space toggles). Space on a link scrolls.
+func spaceActivates(n *html.Node) bool {
+	switch n.Data {
+	case "button":
+		return true
+	case "input":
+		switch strings.ToLower(getAttr(n, "type")) {
+		case "submit", "reset", "button", "image", "checkbox", "radio":
+			return true
+		}
+	}
+	return false
+}
+
+// syntheticClick is the click a key press activates an element with: a click
+// event with detail 0 (no pointer was pressed) carrying the element's
+// activation behaviour. A disabled control is not clicked.
+func (b *bridge) syntheticClick(n *html.Node) {
+	if disabledControlAt(n) != nil {
+		return
+	}
+	b.clickActivate(n, func() bool { return b.dispatchOnNode(n, b.mouseEvent("click", true, true, n, pointerInit{})) })
+}
+
+// numberRejects reports whether typing ch into n is refused because n is an
+// <input type=number>: it takes digits, a minus sign at the start or after
+// the exponent, one decimal point, one exponent marker and a plus sign after
+// it — what Chromium lets through. The selection being replaced is ignored.
+func (b *bridge) numberRejects(n *html.Node, ch string) bool {
+	if n.Data != "input" || !strings.EqualFold(getAttr(n, "type"), "number") {
+		return false
+	}
+	cur := utf16.Encode([]rune(controlText(n)))
+	start, end := b.caret(n, len(cur))
+	before := string(utf16.Decode(cur[:start]))
+	kept := before + string(utf16.Decode(cur[end:])) // the value minus the selection
+	afterExp := strings.HasSuffix(before, "e") || strings.HasSuffix(before, "E")
+	switch ch {
+	case "0", "1", "2", "3", "4", "5", "6", "7", "8", "9":
+		return false
+	case "-":
+		leading := start == 0 && !strings.HasPrefix(kept, "-")
+		return !leading && !afterExp
+	case "+":
+		return !afterExp
+	case ".":
+		return strings.Contains(kept, ".")
+	case "e", "E":
+		return strings.ContainsAny(kept, "eE")
+	}
+	return true
 }
 
 // inputEvent builds a beforeinput/input InputEvent carrying the edit.

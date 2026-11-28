@@ -593,6 +593,9 @@ func (b *bridge) reflectSpecialSet(n *html.Node, s *reflSpec, v goja.Value) {
 		b.setAttrMut(n, strings.ToLower(s.idl), v.String())
 	case "selected":
 		on := v.ToBoolean()
+		if sel := enclosingSelect(n); sel != nil {
+			b.noteDefault(sel)
+		}
 		if on {
 			// Selecting an option of a single-choice <select> deselects the rest.
 			if sel := enclosingSelect(n); sel != nil && !hasAttr(sel, "multiple") {

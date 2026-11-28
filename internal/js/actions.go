@@ -110,6 +110,12 @@ func (b *bridge) runAction(a *Action) {
 		return // a.Matched stays false
 	}
 	a.Matched = true
+	switch typ {
+	case "click", "dblclick", "contextmenu":
+		if disabledControlAt(n) != nil {
+			return // a browser delivers no mouse events or click to a disabled control
+		}
+	}
 	if n.Data == "select" && (a.Value != "" || len(a.Values) > 0) {
 		wanted := a.Values
 		if len(wanted) == 0 {
@@ -216,6 +222,7 @@ func (b *bridge) dispatchHover(n *html.Node) {
 // through afterAttr: a .value= property write must not fire a custom element's
 // attributeChangedCallback the way a real setAttribute would.
 func (b *bridge) setControlValue(n *html.Node, val string) {
+	b.noteDefault(n)
 	if n.Data == "select" {
 		b.selectByValue(n, val) // a select's value is its selected option (selectstate.go)
 		return

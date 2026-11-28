@@ -712,8 +712,8 @@ func (b *bridge) installHTMLElementProto() {
 		b.submitForm(n, false)
 		return goja.Undefined()
 	})
-	b.protoMethod(p, "requestSubmit", func(n *html.Node, _ goja.FunctionCall) goja.Value {
-		b.submitForm(n, true)
+	b.protoMethod(p, "requestSubmit", func(n *html.Node, call goja.FunctionCall) goja.Value {
+		b.submitFormBy(n, b.requestSubmitter(n, call.Argument(0)), true)
 		return goja.Undefined()
 	})
 	b.protoMethod(p, "reset", func(n *html.Node, _ goja.FunctionCall) goja.Value {
@@ -735,16 +735,7 @@ func (b *bridge) installHTMLElementProto() {
 		})
 	b.protoProp(p, "checked",
 		func(n *html.Node) goja.Value { return vm.ToValue(hasAttr(n, "checked")) },
-		func(n *html.Node, v goja.Value) {
-			if v.ToBoolean() {
-				b.setAttrMut(n, "checked", "")
-			} else {
-				if hasAttr(n, "checked") {
-					removeAttr(n, "checked")
-					b.onMutate(mutationRecord{typ: "attributes", target: n, attr: "checked"})
-				}
-			}
-		})
+		func(n *html.Node, v goja.Value) { b.setChecked(n, v.ToBoolean()) })
 
 	b.protoGetter(p, "dataset", func(n *html.Node) goja.Value { return b.datasetFor(n) })
 	b.protoGetter(p, "style", func(n *html.Node) goja.Value { return b.styleFor(n) })
