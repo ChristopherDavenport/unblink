@@ -21,6 +21,21 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   cancelled or its writable side aborted. On `angular-home` the next error is
   `WebAssembly is not defined`, so its recall is unchanged (0.724).
 
+### Changed
+
+- **The corpus harness no longer replays prefetches as empty scripts, nor
+  scores Markdown the browser never shows.** Chromium records a
+  `<link rel=prefetch>` as a completed response with an empty body; when the
+  page later loaded the same URL, replay could answer it with those zero bytes
+  (`vue-realworld` lost its route chunks and scored 0.113; it now scores 0.812).
+  A GET recorded both empty and with a body is now answered from the body. The
+  scorer also drops unblink's `[image: …]` placeholders and ordered-list numbers
+  from a tool's output before tokenising, since Chromium's `innerText` shows
+  neither; the oracle is untouched. Over the 113 captured pages mean recall
+  rose from 0.923 to 0.939 and no page's score fell (`tagesschau` 0.918 to
+  0.973, `lit-docs` 0.948 to 0.974). Earlier corpus numbers are not comparable
+  with later ones.
+
 ### Fixed
 
 - **Timers due at the same time now run in the order they were scheduled.**
@@ -103,20 +118,14 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   checked; this was the CSP error on `lit-home` and `lit-docs`. The IndexedDB
   stand-in's transactions now have `objectStoreNames`, which Dexie reads.
 
-### Changed
-
-- **The corpus harness no longer replays prefetches as empty scripts, nor
-  scores Markdown the browser never shows.** Chromium records a
-  `<link rel=prefetch>` as a completed response with an empty body; when the
-  page later loaded the same URL, replay could answer it with those zero bytes
-  (`vue-realworld` lost its route chunks and scored 0.113; it now scores 0.812).
-  A GET recorded both empty and with a body is now answered from the body. The
-  scorer also drops unblink's `[image: …]` placeholders and ordered-list numbers
-  from a tool's output before tokenising, since Chromium's `innerText` shows
-  neither; the oracle is untouched. Over the 113 captured pages mean recall
-  rose from 0.923 to 0.939 and no page's score fell (`tagesschau` 0.918 to
-  0.973, `lit-docs` 0.948 to 0.974). Earlier corpus numbers are not comparable
-  with later ones.
+- **`cookies action=clear` removes every cookie the URL sees.** It expired each
+  visible name at `Path=/` on the URL's host, but the jar keys a cookie by domain,
+  path and name, so a cookie set with `Path=/app` or `Domain=<parent>` was a
+  different entry and survived, while `cleared` counted it as removed. The jar now
+  records the key each cookie is stored under and the clear deletes those exact
+  entries; cookies the URL cannot see (another path, a Secure cookie over plain
+  http, the parent domain's own host-only cookie) are kept. `cleared` is the
+  number actually removed.
 
 ## v0.26.0 — 2026-11-28
 

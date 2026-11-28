@@ -2152,13 +2152,7 @@ func (b *Browser) Cookies(sessionID, action, rawURL string, set []CookieInput) (
 		res.Cookies = cookieOut(jar.Cookies(u))
 	case "clear":
 		res.Action = "clear"
-		cur := jar.Cookies(u)
-		expired := make([]*http.Cookie, len(cur))
-		for i, c := range cur {
-			expired[i] = &http.Cookie{Name: c.Name, Path: "/", MaxAge: -1}
-		}
-		jar.SetCookies(u, expired)
-		res.Cleared = len(expired)
+		res.Cleared = sess.Client().ClearCookies(u)
 	default:
 		return nil, &Error{Code: ErrBadInput, Message: "cookies: unknown action " + action + "; valid: list, set, clear"}
 	}

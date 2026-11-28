@@ -394,7 +394,8 @@ func (s *Server) registerTools() {
 		Annotations: localAnn,
 		Description: "Inspect or change a session's cookies, scoped to an origin (the given url, else " +
 			"the session's current page). action=list (default) returns the jar's cookies for that " +
-			"origin as name/value; set adds/updates the cookies you pass; clear expires them. Requires " +
+			"origin as name/value; set adds/updates the cookies you pass; clear deletes every cookie that URL would " +
+			"send, on any path or parent domain, and reports how many were removed. Requires " +
 			"a session. Cookies are per-origin — pass url to target one explicitly.",
 	}, s.handleCookies)
 }
