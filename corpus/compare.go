@@ -52,10 +52,11 @@ type ComparePage struct {
 	Chromium     string
 	CapturedAt   string
 
-	dir  string
-	arch *archive
-	want []string // oracle main-content tokens
-	body []string // oracle whole-page tokens, the precision reference
+	dir   string
+	arch  *archive
+	want  []string  // oracle main-content tokens
+	body  []string  // oracle whole-page tokens, the precision reference
+	shown shownText // body, for the URLs the page displays (stripMarkdown)
 }
 
 // Scorable reports whether outputs for this page can be scored at all.
@@ -105,6 +106,7 @@ func ComparePages(root string, only []string) (pages []*ComparePage, missing []s
 			p.want, p.OracleSource = tokenize(o.BodyText), "body"
 		}
 		p.body = tokenize(o.BodyText)
+		p.shown = newShownText(p.body)
 		p.OracleTokens = len(p.want)
 		pages = append(pages, p)
 	}
@@ -126,10 +128,11 @@ type TextScore struct {
 
 // Score scores text — whatever a tool put in front of the model — against the
 // page's oracle, with the normalisation runPage applies to unblink's own
-// Markdown: link/image targets and bare URLs are dropped (a browser's innerText
-// never shows them), then both sides are tokenised identically.
+// Markdown: link/image targets and the bare URLs the page does not display are
+// dropped (a browser's innerText never shows them), then both sides are
+// tokenised identically.
 func (p *ComparePage) Score(text string) TextScore {
-	got := tokenize(stripMarkdown(text))
+	got := tokenize(stripMarkdown(text, p.shown))
 	s := TextScore{Words: len(got), Blocked: challengeRE.MatchString(head(text, 4000))}
 	if !p.Scorable() {
 		return s

@@ -83,7 +83,7 @@ func TestMarkdownVariants(t *testing.T) {
 				if len(want) < minOracleTokens {
 					want, source = tokenize(o.BodyText), "body"
 				}
-				got := tokenize(stripMarkdown(string(body)))
+				got := tokenize(stripMarkdown(string(body), newShownText(tokenize(o.BodyText))))
 				s.Bytes, s.Words, s.OracleUsed = len(body), len(got), source
 				s.Recall, s.TokenRecall = shingleRecall(want, got), tokenRecall(want, got)
 				s.Precision = tokenPrecision(got, tokenize(o.BodyText))

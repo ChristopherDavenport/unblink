@@ -276,6 +276,7 @@ func runPage(ctx context.Context, p manifestPage, dir string) (res pageResult) {
 		want, source, wantText = tokenize(o.BodyText), "body", o.BodyText
 	}
 	bodyToks := tokenize(o.BodyText)
+	shown := newShownText(bodyToks)
 	// The pipeline still runs against an oracle that cannot be scored — its
 	// diagnostics and replay statistics are real — but no score is computed.
 	res.Scored = unusable == "" && len(want) >= minOracleTokens
@@ -301,7 +302,7 @@ func runPage(ctx context.Context, p manifestPage, dir string) (res pageResult) {
 		res.PipelineErr = err.Error()
 	} else {
 		cur := browser.Request{SessionID: sid, UseCurrent: true}
-		got := tokenize(stripMarkdown(full))
+		got := tokenize(stripMarkdown(full, shown))
 		res.OutputTokens = len(got)
 		if res.Scored {
 			res.Recall, res.TokenRecall = shingleRecall(want, got), tokenRecall(want, got)
@@ -318,7 +319,7 @@ func runPage(ctx context.Context, p manifestPage, dir string) (res pageResult) {
 		}
 
 		if art, ar, err := readAll(pctx, b, cur, "article"); err == nil {
-			at := tokenize(stripMarkdown(art))
+			at := tokenize(stripMarkdown(art, shown))
 			if res.Scored {
 				res.ArticleRecall, res.Precision = shingleRecall(want, at), tokenPrecision(at, bodyToks)
 			}
@@ -358,7 +359,7 @@ func runPage(ctx context.Context, p manifestPage, dir string) (res pageResult) {
 	if sb, err := newBrowser(newReplay(dir, a), false, o.capturedTime()); err == nil {
 		if md, _, err := readAll(pctx, sb, browser.Request{URL: p.URL}, "full"); err == nil {
 			if res.Scored {
-				res.StaticRecall = shingleRecall(want, tokenize(stripMarkdown(md)))
+				res.StaticRecall = shingleRecall(want, tokenize(stripMarkdown(md, shown)))
 			}
 			dbg.text("static.md", md)
 		}

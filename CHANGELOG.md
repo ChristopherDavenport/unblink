@@ -159,6 +159,17 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   `swagger-petstore` and `caniuse-grid` lost only GA4 beacons. A
   `WebAssembly is not defined` error now lands in bucket b with the other
   declared non-goals (`angular-home` a → b). Recall does not change.
+- **The corpus scorer keeps URLs the page displays.** Before tokenising a
+  tool's output, the scorer drops what `innerText` never shows, bare URLs
+  included. That also removed URLs that are visible text: hn.algolia's story
+  domains, a GitHub repository's homepage link, an API spec's server URL.
+  The oracle keeps those, and no tool could match them. A bare URL now stays
+  when its words appear in the page's visible text. It still goes when they
+  don't. `corpus-compare` scores every tool the same way. Over the 113 pages
+  mean recall rises 0.958 → 0.965 and no page's score falls (`hn-algolia`
+  0.709 → 0.988, `redoc-demo` and `htmx-home` to 1.000, `github-repo` 0.695 →
+  0.774). Corpus numbers from before this change are not comparable with
+  later ones.
 
 ## v0.27.0 — 2026-11-28
 
