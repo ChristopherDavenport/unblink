@@ -100,6 +100,7 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   attempted action as `{index, matched, error, navigated}`. Filling a form took
   one round trip per field; passing `actions` with the single-action fields is
   an error.
+
 - **`interact` reports the page's alert, confirm and prompt dialogs, and can
   dismiss them.** The dialogs were answered silently (confirm with OK, prompt
   with Cancel), so an agent could not tell that a click had passed an "Are you
@@ -111,6 +112,7 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   `dismiss` makes confirm return false and prompt null, `prompt_text` is what
   a prompt returns, and `accept` makes a prompt return its default value.
   Without them the answers are as before.
+
 - **`interact` says what the action changed.** The result had only
   `changed: true`, so an agent compared two summaries to learn that a menu had
   opened or a checkbox was now checked. New `diff` lists the controls, links,
@@ -123,6 +125,7 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   rest; a batch's diff spans the whole batch, and `diff` is absent when nothing
   it lists changed. Fields are matched by type, name and label rather than
   their id, which hashes the value being typed.
+
 - **`interact` scrolls, so infinite-scroll lists load more.** Scrolling did
   nothing: `window.scrollTo` and `el.scrollTop =` were no-ops, every scroll
   position stayed 0 and no scroll event ever fired, so a feed that loads its
@@ -140,6 +143,22 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   still no layout: element sizes are zero and positions are not clamped to a
   scroll range, so a page that decides what to load from real element
   geometry will not respond.
+
+- **`requests` filters by URL and status, and `cookies` handles every
+  attribute.** `requests` takes `url_contains` (case-insensitive), `status_min`
+  and `status_max` (inclusive; a request with no response has no status and
+  is left out) and `failed_only` (no response at all), alongside `types`, and
+  returns at most 500 entries, with `matched` counting the rest. `cookies
+  action=set` takes `domain`, `path`, `expires` (RFC 3339) or `max_age`,
+  `secure`, `http_only` and `same_site`, checked the way a browser would
+  accept them from the URL's server: a domain must be the host or a parent of
+  it and not a public suffix, a Secure cookie needs https, and SameSite=None
+  needs Secure; one bad entry fails the call with the reason and stores
+  nothing. Previously only name and value reached the jar. `list` now shows
+  each cookie's domain, `host_only`, path, `secure`, `http_only`, `same_site`
+  and `expires`, HttpOnly cookies included (page JavaScript still cannot see
+  them), and `clear` takes `names` to remove only those. SameSite is recorded
+  and listed, not applied to requests.
 
 ### Changed
 
@@ -282,6 +301,14 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   `tabindex=-1` elements skipped; one stop per radio group) with blur, focus
   and the field's pending `change`, and a number field refuses characters that
   are not part of a number. `requestSubmit(submitter)` takes its argument.
+
+- **A plain-http page could overwrite a Secure cookie.** The jar accepted a
+  Secure cookie from an `http://` response or script, and let one replace,
+  shadow or delete an existing Secure cookie of the same name. It now follows
+  RFC 6265bis: an insecure origin (http other than localhost and loopback)
+  cannot set a Secure cookie, and a cookie it sets is ignored when a live
+  Secure cookie with that name covers its domain and path, whether it comes
+  from `Set-Cookie` or `document.cookie`.
 
 ## v0.26.0 — 2026-11-28
 

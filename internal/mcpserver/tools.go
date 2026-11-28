@@ -418,13 +418,22 @@ func (s *Server) handleControls(ctx context.Context, _ *mcp.CallToolRequest, arg
 
 type requestsArgs struct {
 	target
-	Types []string `json:"types,omitempty" jsonschema:"filter to these resource types; any of html, js, xhr, css, fonts, images, media, websocket, other. Omit for all. Use [\"xhr\"] to find a data-driven page's underlying JSON/API calls without the script/module noise"`
+	Types       []string `json:"types,omitempty" jsonschema:"filter to these resource types; any of html, js, xhr, css, fonts, images, media, websocket, other. Omit for all. Use [\"xhr\"] to find a data-driven page's underlying JSON/API calls without the script/module noise"`
+	URLContains string   `json:"url_contains,omitempty" jsonschema:"keep requests whose URL contains this text (case-insensitive), e.g. /api/ or graphql"`
+	StatusMin   int      `json:"status_min,omitempty" jsonschema:"keep requests whose HTTP status is at least this (e.g. 400 for errors); excludes requests that got no response"`
+	StatusMax   int      `json:"status_max,omitempty" jsonschema:"keep requests whose HTTP status is at most this; excludes requests that got no response"`
+	FailedOnly  bool     `json:"failed_only,omitempty" jsonschema:"keep only requests that got no response: a network error, or one unblink refused (a private address, the download budget). An HTTP error status is a response; use status_min=400 for those"`
 }
 
+// maxRequestsOut caps the requests one call returns; the capture log itself
+// holds up to 4096.
+const maxRequestsOut = 500
+
 type requestsOut struct {
-	Count     int               `json:"count"`           // requests returned (after any type filter)
-	Total     int               `json:"total,omitempty"` // requests captured before the type filter
-	Truncated bool              `json:"truncated,omitempty"`
+	Count     int               `json:"count"`               // requests returned
+	Total     int               `json:"total,omitempty"`     // requests captured before the filters
+	Matched   int               `json:"matched,omitempty"`   // requests the filters kept, when more than the cap returned
+	Truncated bool              `json:"truncated,omitempty"` // the capture log dropped its oldest requests
 	Requests  []page.NetRequest `json:"requests"`
 }
 
@@ -434,32 +443,18 @@ func (s *Server) handleRequests(ctx context.Context, _ *mcp.CallToolRequest, arg
 		return errorResult(err), requestsOut{}, nil
 	}
 	total := len(reqs)
-	if want := kindSet(args.Types); want != nil {
-		filtered := make([]page.NetRequest, 0, len(reqs))
-		for _, r := range reqs {
-			if want[r.Type] {
-				filtered = append(filtered, r)
-			}
-		}
-		reqs = filtered
+	reqs, err = browser.FilterRequests(reqs, browser.RequestFilter{
+		Types: args.Types, URLContains: args.URLContains, StatusMin: args.StatusMin, StatusMax: args.StatusMax, FailedOnly: args.FailedOnly,
+	})
+	if err != nil {
+		return errorResult(err), requestsOut{}, nil
 	}
-	out := requestsOut{Count: len(reqs), Total: total, Truncated: truncated, Requests: reqs}
+	out := requestsOut{Total: total, Truncated: truncated, Requests: reqs}
+	if len(reqs) > maxRequestsOut {
+		out.Matched, out.Requests = len(reqs), reqs[:maxRequestsOut]
+	}
+	out.Count = len(out.Requests)
 	return s.framedJSON(out), out, nil
-}
-
-// kindSet builds a lookup of the requested resource types (lowercased, trimmed),
-// or nil when none were given so the caller keeps every request.
-func kindSet(types []string) map[string]bool {
-	m := make(map[string]bool, len(types))
-	for _, t := range types {
-		if t = strings.ToLower(strings.TrimSpace(t)); t != "" {
-			m[t] = true
-		}
-	}
-	if len(m) == 0 {
-		return nil
-	}
-	return m
 }
 
 // --- console ---
@@ -496,18 +491,35 @@ func (s *Server) handleConsole(ctx context.Context, _ *mcp.CallToolRequest, args
 // --- cookies ---
 
 type cookiesArgs struct {
-	Session string      `json:"session" jsonschema:"session id whose cookie jar to operate on (required)"`
-	Action  string      `json:"action,omitempty" jsonschema:"list (default), set, or clear"`
-	URL     string      `json:"url,omitempty" jsonschema:"origin to scope by (absolute http(s) URL); defaults to the session's current page"`
-	Cookies []cookieArg `json:"cookies,omitempty" jsonschema:"cookies to add or update (set action): name + value"`
+	Session string         `json:"session" jsonschema:"session id whose cookie jar to operate on (required)"`
+	Action  string         `json:"action,omitempty" jsonschema:"list (default; the cookies a request to url carries, HttpOnly ones included, each with domain, host_only, path, secure, http_only, same_site and expires), set, or clear"`
+	URL     string         `json:"url,omitempty" jsonschema:"URL to scope by (absolute http(s) URL; its host and path decide which cookies it sees and where a set cookie goes); defaults to the session's current page"`
+	Cookies []cookieSetArg `json:"cookies,omitempty" jsonschema:"cookies to add or update (set action), as if url's server had sent them. All are checked before any is stored; one invalid entry fails the call"`
+	Names   []string       `json:"names,omitempty" jsonschema:"for clear: remove only the cookies of these names (default: every cookie url sees)"`
+}
+
+// cookieSetArg is one cookie for cookies action=set.
+type cookieSetArg struct {
+	Name     string `json:"name" jsonschema:"cookie name"`
+	Value    string `json:"value" jsonschema:"cookie value"`
+	Domain   string `json:"domain,omitempty" jsonschema:"share the cookie with this domain and its subdomains; it must be url's host or a parent of it, and not a public suffix such as com or co.uk. Omit for a host-only cookie"`
+	Path     string `json:"path,omitempty" jsonschema:"path the cookie applies to (starts with /); omitted, url's directory"`
+	Expires  string `json:"expires,omitempty" jsonschema:"expiry as an RFC 3339 time (2027-01-02T15:04:05Z); omit both this and max_age for a session cookie"`
+	MaxAge   int    `json:"max_age,omitempty" jsonschema:"lifetime in seconds (instead of expires)"`
+	Secure   bool   `json:"secure,omitempty" jsonschema:"send only over https; needs an https url (an http url also cannot overwrite an existing Secure cookie)"`
+	HTTPOnly bool   `json:"http_only,omitempty" jsonschema:"hide the cookie from page JavaScript (document.cookie)"`
+	SameSite string `json:"same_site,omitempty" jsonschema:"Strict, Lax or None (None needs secure). Recorded and listed; unblink does not apply SameSite to requests"`
 }
 
 func (s *Server) handleCookies(_ context.Context, _ *mcp.CallToolRequest, args cookiesArgs) (*mcp.CallToolResult, browser.CookiesResult, error) {
 	set := make([]browser.CookieInput, 0, len(args.Cookies))
 	for _, c := range args.Cookies {
-		set = append(set, browser.CookieInput{Name: c.Name, Value: c.Value})
+		set = append(set, browser.CookieInput{
+			Name: c.Name, Value: c.Value, Domain: c.Domain, Path: c.Path, Expires: c.Expires, MaxAge: c.MaxAge,
+			Secure: c.Secure, HTTPOnly: c.HTTPOnly, SameSite: c.SameSite,
+		})
 	}
-	res, err := s.browser.Cookies(args.Session, args.Action, args.URL, set)
+	res, err := s.browser.Cookies(args.Session, args.Action, args.URL, set, args.Names)
 	if err != nil {
 		return errorResult(err), browser.CookiesResult{}, nil
 	}

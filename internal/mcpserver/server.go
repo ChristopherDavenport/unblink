@@ -350,7 +350,9 @@ func (s *Server) registerTools() {
 			"resource type (html, js, xhr, css, fonts, images, media, websocket, other). The escape hatch " +
 			"for data-driven pages: render once, see the JSON/API endpoint the page fetched, then read " +
 			"that endpoint directly instead of scraping the hydrated DOM — pass types=[\"xhr\"] to cut the " +
-			"script/module noise and show just the data calls. The most recent 4096 requests are kept. " +
+			"script/module noise and show just the data calls; url_contains, status_min/status_max and " +
+			"failed_only narrow it further (status_min=400 for HTTP errors). The most recent 4096 requests " +
+			"are kept and one call returns at most 500. " +
 			"Requires JavaScript (not exposed under --disable-js); asset-cache hits are not listed.",
 	}, s.handleRequests)
 
@@ -408,9 +410,12 @@ func (s *Server) registerTools() {
 	addTool(s, "cookies", &mcp.Tool{
 		Annotations: localAnn,
 		Description: "Inspect or change a session's cookies, scoped to an origin (the given url, else " +
-			"the session's current page). action=list (default) returns the jar's cookies for that " +
-			"origin as name/value; set adds/updates the cookies you pass; clear deletes every cookie that URL would " +
-			"send, on any path or parent domain, and reports how many were removed. Requires " +
+			"the session's current page). action=list (default) returns the cookies a request to that " +
+			"URL carries, HttpOnly ones included, with their attributes; set adds/updates the cookies you " +
+			"pass, with optional domain, path, expires/max_age, secure, http_only and same_site, checked " +
+			"as a browser would (a domain must cover the URL's host and not be a public suffix; secure needs " +
+			"https); clear deletes every cookie that URL would send (or only names), on any path or parent " +
+			"domain, and reports how many were removed. Requires " +
 			"a session. Cookies are per-origin — pass url to target one explicitly.",
 	}, s.handleCookies)
 }

@@ -186,7 +186,7 @@ func TestCookies(t *testing.T) {
 	const origin = "https://example.com/"
 
 	// A fresh jar has no cookies for the origin.
-	res, err := b.Cookies("s", "list", origin, nil)
+	res, err := b.Cookies("s", "list", origin, nil, nil)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -197,10 +197,10 @@ func TestCookies(t *testing.T) {
 	// Set two, then list them back.
 	if _, err := b.Cookies("s", "set", origin, []browser.CookieInput{
 		{Name: "sid", Value: "abc"}, {Name: "theme", Value: "dark"},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("set: %v", err)
 	}
-	res, _ = b.Cookies("s", "list", origin, nil)
+	res, _ = b.Cookies("s", "list", origin, nil, nil)
 	got := map[string]string{}
 	for _, c := range res.Cookies {
 		got[c.Name] = c.Value
@@ -210,23 +210,23 @@ func TestCookies(t *testing.T) {
 	}
 
 	// Clear expires them; the jar is then empty for the origin.
-	cr, err := b.Cookies("s", "clear", origin, nil)
+	cr, err := b.Cookies("s", "clear", origin, nil, nil)
 	if err != nil {
 		t.Fatalf("clear: %v", err)
 	}
 	if cr.Cleared != 2 {
 		t.Errorf("cleared = %d, want 2", cr.Cleared)
 	}
-	res, _ = b.Cookies("s", "list", origin, nil)
+	res, _ = b.Cookies("s", "list", origin, nil, nil)
 	if len(res.Cookies) != 0 {
 		t.Errorf("after clear = %+v, want empty", res.Cookies)
 	}
 
 	// An unknown session and a missing scope both error cleanly.
-	if _, err := b.Cookies("nope", "list", origin, nil); err == nil {
+	if _, err := b.Cookies("nope", "list", origin, nil, nil); err == nil {
 		t.Error("expected error for unknown session")
 	}
-	if _, err := b.Cookies("s", "list", "", nil); err == nil {
+	if _, err := b.Cookies("s", "list", "", nil, nil); err == nil {
 		t.Error("expected error when no url and no current page")
 	}
 }
@@ -288,7 +288,7 @@ func TestCookiesClearRemovesEveryVisibleEntry(t *testing.T) {
 	const app = "https://www.example.test/app/page"
 	names := func(u string) []string {
 		t.Helper()
-		res, err := b.Cookies("s", "list", u, nil)
+		res, err := b.Cookies("s", "list", u, nil, nil)
 		if err != nil {
 			t.Fatalf("list %s: %v", u, err)
 		}
@@ -303,7 +303,7 @@ func TestCookiesClearRemovesEveryVisibleEntry(t *testing.T) {
 		t.Fatalf("before clear = %v, want %v", got, want)
 	}
 
-	cr, err := b.Cookies("s", "clear", app, nil)
+	cr, err := b.Cookies("s", "clear", app, nil, nil)
 	if err != nil {
 		t.Fatalf("clear: %v", err)
 	}

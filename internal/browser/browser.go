@@ -1656,6 +1656,56 @@ func (b *Browser) Requests(ctx context.Context, req Request) ([]page.NetRequest,
 	return p.RenderDiag.Requests, p.RenderDiag.RequestsTruncated, nil
 }
 
+// RequestFilter narrows the requests tool's list; the zero value keeps every
+// request. Types are resource kinds (page.NetRequest.Type); URLContains is a
+// case-insensitive substring of the URL; StatusMin/StatusMax bound the HTTP
+// status inclusively (0: unbounded), so a request that got no response (status
+// 0) passes only without StatusMin; FailedOnly keeps requests that got no
+// response at all (a network error, or one the engine refused).
+type RequestFilter struct {
+	Types       []string
+	URLContains string
+	StatusMin   int
+	StatusMax   int
+	FailedOnly  bool
+}
+
+// FilterRequests applies f to reqs, keeping their order. A malformed filter is
+// ErrBadInput.
+func FilterRequests(reqs []page.NetRequest, f RequestFilter) ([]page.NetRequest, error) {
+	for _, v := range []struct {
+		name string
+		n    int
+	}{{"status_min", f.StatusMin}, {"status_max", f.StatusMax}} {
+		if v.n < 0 || v.n > 999 {
+			return nil, errf(ErrBadInput, "%s must be an HTTP status (100-999), got %d", v.name, v.n)
+		}
+	}
+	if f.StatusMax > 0 && f.StatusMin > f.StatusMax {
+		return nil, errf(ErrBadInput, "status_min (%d) is above status_max (%d)", f.StatusMin, f.StatusMax)
+	}
+	types := map[string]bool{}
+	for _, t := range f.Types {
+		if t = strings.ToLower(strings.TrimSpace(t)); t != "" {
+			types[t] = true
+		}
+	}
+	sub := strings.ToLower(f.URLContains)
+	out := make([]page.NetRequest, 0, len(reqs))
+	for _, r := range reqs {
+		switch {
+		case len(types) > 0 && !types[r.Type],
+			sub != "" && !strings.Contains(strings.ToLower(r.URL), sub),
+			f.StatusMin > 0 && r.Status < f.StatusMin,
+			f.StatusMax > 0 && (r.Status == 0 || r.Status > f.StatusMax),
+			f.FailedOnly && !r.Failed:
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
 // Console returns the page's captured console.* output from its render (all
 // levels), for debugging why a page rendered as it did. Empty when no JS ran.
 func (b *Browser) Console(ctx context.Context, req Request) ([]page.ConsoleMessage, bool, error) {
@@ -2376,22 +2426,36 @@ func sessionStateOf(s *session.Session) SessionState {
 }
 
 // CookieInput is a cookie to set via the cookies tool. Only Name/Value are
-// required; the rest default (Path "/" applied by the jar as needed).
+// required. Without Domain the cookie is host-only; without Path it takes the
+// scope URL's default path. Expires (RFC 3339) and MaxAge (seconds, > 0) are
+// exclusive; with neither it is a session cookie. SameSite is Strict, Lax or
+// None (None needs Secure).
 type CookieInput struct {
 	Name     string `json:"name"`
 	Value    string `json:"value"`
 	Domain   string `json:"domain,omitempty"`
 	Path     string `json:"path,omitempty"`
+	Expires  string `json:"expires,omitempty"`
+	MaxAge   int    `json:"max_age,omitempty"`
 	Secure   bool   `json:"secure,omitempty"`
 	HTTPOnly bool   `json:"http_only,omitempty"`
+	SameSite string `json:"same_site,omitempty"`
 }
 
-// CookieOut is a cookie the session's jar holds for the scope URL. The stdlib jar
-// exposes only name/value on read (attributes aren't recoverable), so that's all
-// this carries.
+// CookieOut is a cookie a request to the scope URL carries, with the attributes
+// it was stored under. HttpOnly cookies are listed (page JavaScript still cannot
+// read them). Domain is absent, and HostOnly false, only for a cookie whose
+// attributes the jar has no record of.
 type CookieOut struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
+	Name     string `json:"name"`
+	Value    string `json:"value"`
+	Domain   string `json:"domain,omitempty"`
+	HostOnly bool   `json:"host_only,omitempty"`
+	Path     string `json:"path,omitempty"`
+	Secure   bool   `json:"secure,omitempty"`
+	HTTPOnly bool   `json:"http_only,omitempty"`
+	SameSite string `json:"same_site,omitempty"`
+	Expires  string `json:"expires,omitempty"` // RFC 3339; absent for a session cookie
 }
 
 // CookiesResult is the cookies tool's output.
@@ -2403,11 +2467,14 @@ type CookiesResult struct {
 	Cleared int         `json:"cleared,omitempty"`
 }
 
+// maxCookieNames bounds clear's names filter.
+const maxCookieNames = 256
+
 // Cookies inspects or mutates a session's cookie jar, scoped to a URL (the given
 // url, else the session's current page). Cookies are inherently per-origin and the
 // jar exposes no cross-origin enumeration, so a scope URL is required. action is
-// list (default), set, or clear.
-func (b *Browser) Cookies(sessionID, action, rawURL string, set []CookieInput) (*CookiesResult, error) {
+// list (default), set, or clear; names narrows clear to cookies of those names.
+func (b *Browser) Cookies(sessionID, action, rawURL string, set []CookieInput, names []string) (*CookiesResult, error) {
 	if sessionID == "" {
 		return nil, &Error{Code: ErrBadInput, Message: "cookies: session is required"}
 	}
@@ -2419,19 +2486,32 @@ func (b *Browser) Cookies(sessionID, action, rawURL string, set []CookieInput) (
 	if err != nil {
 		return nil, err
 	}
-	jar := sess.Client().Jar()
+	client := sess.Client()
 	res := &CookiesResult{Session: sessionID, URL: u.String()}
-	switch strings.ToLower(strings.TrimSpace(action)) {
+	act := strings.ToLower(strings.TrimSpace(action))
+	if len(names) > 0 && act != "clear" {
+		return nil, errf(ErrBadInput, "cookies: names applies to action=clear")
+	}
+	switch act {
 	case "", "list":
 		res.Action = "list"
-		res.Cookies = cookieOut(jar.Cookies(u))
+		res.Cookies = cookieOut(client.CookieDetails(u))
 	case "set":
 		res.Action = "set"
-		jar.SetCookies(u, httpCookies(set))
-		res.Cookies = cookieOut(jar.Cookies(u))
+		cks, err := httpCookies(set)
+		if err != nil {
+			return nil, err
+		}
+		if err := client.SetCookiesChecked(u, cks); err != nil {
+			return nil, errf(ErrBadInput, "cookies: %v", err)
+		}
+		res.Cookies = cookieOut(client.CookieDetails(u))
 	case "clear":
 		res.Action = "clear"
-		res.Cleared = sess.Client().ClearCookies(u)
+		if len(names) > maxCookieNames {
+			return nil, errf(ErrBadInput, "cookies: names has %d entries; at most %d", len(names), maxCookieNames)
+		}
+		res.Cleared = client.ClearCookies(u, names...)
 	default:
 		return nil, &Error{Code: ErrBadInput, Message: "cookies: unknown action " + action + "; valid: list, set, clear"}
 	}
@@ -2454,24 +2534,65 @@ func cookieScopeURL(sess *session.Session, rawURL string) (*url.URL, error) {
 	return nil, &Error{Code: ErrBadInput, Message: "cookies: pass url to scope the cookies, or navigate the session first"}
 }
 
-func httpCookies(in []CookieInput) []*http.Cookie {
+// httpCookies turns the cookies tool's set entries into cookies, checking the
+// attributes only the tool's form has (expiry, SameSite); the jar checks the rest
+// (fetch.Client.SetCookiesChecked).
+func httpCookies(in []CookieInput) ([]*http.Cookie, error) {
 	out := make([]*http.Cookie, 0, len(in))
-	for _, c := range in {
-		if c.Name == "" {
-			continue
+	for i, c := range in {
+		bad := func(format string, a ...any) error {
+			return errf(ErrBadInput, "cookies: cookies[%d] (%q): %s", i, c.Name, fmt.Sprintf(format, a...))
 		}
-		out = append(out, &http.Cookie{
-			Name: c.Name, Value: c.Value, Domain: c.Domain,
-			Path: c.Path, Secure: c.Secure, HttpOnly: c.HTTPOnly,
-		})
+		if c.Name == "" {
+			return nil, bad("name is required")
+		}
+		ck := &http.Cookie{Name: c.Name, Value: c.Value, Domain: c.Domain, Path: c.Path, Secure: c.Secure, HttpOnly: c.HTTPOnly}
+		switch {
+		case c.Expires != "" && c.MaxAge != 0:
+			return nil, bad("pass expires or max_age, not both")
+		case c.MaxAge < 0:
+			return nil, bad("max_age must be positive; delete a cookie with action=clear and names")
+		case c.MaxAge > 0:
+			ck.MaxAge = c.MaxAge
+		case c.Expires != "":
+			t, err := time.Parse(time.RFC3339, c.Expires)
+			if err != nil {
+				return nil, bad("expires must be an RFC 3339 time such as 2027-01-02T15:04:05Z")
+			}
+			if !t.After(time.Now()) {
+				return nil, bad("expires is in the past; delete a cookie with action=clear and names")
+			}
+			ck.Expires = t
+		}
+		switch strings.ToLower(strings.TrimSpace(c.SameSite)) {
+		case "":
+		case "strict":
+			ck.SameSite = http.SameSiteStrictMode
+		case "lax":
+			ck.SameSite = http.SameSiteLaxMode
+		case "none":
+			if !c.Secure {
+				return nil, bad("same_site=None needs secure (RFC 6265bis)")
+			}
+			ck.SameSite = http.SameSiteNoneMode
+		default:
+			return nil, bad("same_site must be Strict, Lax or None, got %q", c.SameSite)
+		}
+		out = append(out, ck)
 	}
-	return out
+	return out, nil
 }
 
-func cookieOut(cks []*http.Cookie) []CookieOut {
+func cookieOut(cks []fetch.CookieDetail) []CookieOut {
 	out := make([]CookieOut, len(cks))
 	for i, c := range cks {
-		out[i] = CookieOut{Name: c.Name, Value: c.Value}
+		out[i] = CookieOut{
+			Name: c.Name, Value: c.Value, Domain: c.Domain, HostOnly: c.HostOnly, Path: c.Path,
+			Secure: c.Secure, HTTPOnly: c.HTTPOnly, SameSite: c.SameSite,
+		}
+		if !c.Expires.IsZero() {
+			out[i].Expires = c.Expires.UTC().Format(time.RFC3339)
+		}
 	}
 	return out
 }

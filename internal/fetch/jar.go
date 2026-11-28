@@ -1,10 +1,13 @@
 package fetch
 
 import (
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -36,10 +39,11 @@ type entryKey struct{ domain, path, name string }
 
 // entryInfo is what deciding visibility and HttpOnly needs beyond the key. The
 // value lets a read pair the jar's Name=Value results with entries; expires is
-// zero for a session cookie.
+// zero for a session cookie. sameSite is recorded for listing only: nothing in
+// unblink applies it to requests.
 type entryInfo struct {
 	hostOnly, secure, httpOnly bool
-	value                      string
+	value, sameSite            string
 	expires                    time.Time
 }
 
@@ -62,17 +66,68 @@ func wrapTrackingJar(inner http.CookieJar) http.CookieJar {
 func (j *trackingJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.setLocked(u, cookies)
+	j.setLocked(u, cookies, true)
 }
 
-func (j *trackingJar) setLocked(u *url.URL, cookies []*http.Cookie) {
-	if host, ok := jarHost(u); ok {
+// setLocked stores cookies received from u. With secureRules, it first applies
+// RFC 6265bis 5.7's rules for an insecure origin (plain http, other than
+// localhost and loopback): a Secure cookie from one is ignored, and so is any
+// cookie that would shadow, overwrite or delete a live Secure cookie of the same
+// name whose domain and path cover it. The stdlib jar applies neither. Callers
+// hold j.mu.
+func (j *trackingJar) setLocked(u *url.URL, cookies []*http.Cookie, secureRules bool) {
+	host, ok := jarHost(u)
+	if ok {
 		now := time.Now()
+		insecure := secureRules && !secureOrigin(u, host)
+		kept := make([]*http.Cookie, 0, len(cookies))
 		for _, ck := range cookies {
+			if insecure && j.blockedInsecure(host, u.Path, ck, now) {
+				continue
+			}
 			j.recordEntry(host, u.Path, ck, now)
+			kept = append(kept, ck)
+		}
+		cookies = kept
+	}
+	if len(cookies) > 0 {
+		j.CookieJar.SetCookies(u, cookies)
+	}
+}
+
+// secureOrigin reports whether u is a secure origin for cookies: https, or a
+// localhost or loopback host, which browsers treat as secure (and which the send
+// rule in visible already lets see Secure cookies).
+func secureOrigin(u *url.URL, host string) bool {
+	if u.Scheme == "https" || isLocalhost(host) {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
+}
+
+// blockedInsecure reports whether an insecure origin's ck is ignored: it is
+// Secure itself, or a live Secure entry has its name, a domain that
+// domain-matches its domain or the other way round, and a path that covers
+// its path. Callers hold j.mu.
+func (j *trackingJar) blockedInsecure(host, reqPath string, ck *http.Cookie, now time.Time) bool {
+	if ck.Secure {
+		return true
+	}
+	key, _, ok := j.keyFor(host, reqPath, ck)
+	if !ok {
+		return false // the jar rejects it anyway
+	}
+	for k, e := range j.entries {
+		if k.name != key.name || !e.secure || e.expired(now) {
+			continue
+		}
+		related := k.domain == key.domain || hasDotSuffix(k.domain, key.domain) || hasDotSuffix(key.domain, k.domain)
+		if related && cookiePathMatch(k.path, key.path) {
+			return true
 		}
 	}
-	j.CookieJar.SetCookies(u, cookies)
+	return false
 }
 
 // SetCookiesFromScript stores cookies written through a non-HTTP API
@@ -102,7 +157,7 @@ func (j *trackingJar) SetCookiesFromScript(u *url.URL, cookies []*http.Cookie) {
 		kept = append(kept, ck)
 	}
 	if len(kept) > 0 {
-		j.setLocked(u, kept)
+		j.setLocked(u, kept, true)
 	}
 }
 
@@ -180,7 +235,7 @@ func (j *trackingJar) recordEntry(host, reqPath string, ck *http.Cookie, now tim
 		}
 		expires = ck.Expires
 	}
-	j.entries[key] = entryInfo{hostOnly: hostOnly, secure: ck.Secure, httpOnly: ck.HttpOnly, value: ck.Value, expires: expires}
+	j.entries[key] = entryInfo{hostOnly: hostOnly, secure: ck.Secure, httpOnly: ck.HttpOnly, value: ck.Value, sameSite: sameSiteName(ck.SameSite), expires: expires}
 }
 
 // keyFor is the entry key net/http/cookiejar stores ck under when received from
@@ -198,9 +253,10 @@ func (j *trackingJar) keyFor(host, reqPath string, ck *http.Cookie) (entryKey, b
 }
 
 // clearVisible deletes every stored cookie a request to u would carry, each by
-// its exact key. Entries u cannot see (another path, a Secure cookie over plain
-// http, the parent domain's own host-only cookie) are left alone.
-func (j *trackingJar) clearVisible(u *url.URL) {
+// its exact key; with names, only those of these names. Entries u cannot see
+// (another path, a Secure cookie over plain http, the parent domain's own
+// host-only cookie) are left alone.
+func (j *trackingJar) clearVisible(u *url.URL, names map[string]bool) {
 	host, ok := jarHost(u)
 	if !ok {
 		return
@@ -214,7 +270,7 @@ func (j *trackingJar) clearVisible(u *url.URL) {
 	defer j.mu.Unlock()
 	var expire []*http.Cookie
 	for k, e := range j.entries {
-		if !e.visible(k, https, host, path) {
+		if !e.visible(k, https, host, path) || (names != nil && !names[k.name]) {
 			continue
 		}
 		c := &http.Cookie{Name: k.name, Path: k.path, MaxAge: -1}
@@ -223,7 +279,9 @@ func (j *trackingJar) clearVisible(u *url.URL) {
 		}
 		expire = append(expire, c)
 	}
-	j.setLocked(u, expire)
+	// The operator's delete of what u sees; the insecure-origin rules guard
+	// against a page or server, not against this.
+	j.setLocked(u, expire, false)
 }
 
 // visible is net/http/cookiejar's send rule (RFC 6265 5.4): domain, path and
@@ -244,20 +302,193 @@ func (e entryInfo) visible(k entryKey, https bool, host, path string) bool {
 }
 
 // ClearCookies deletes every cookie in the client's jar that a request to u would
-// send, and returns how many of them are actually gone. Expiring each name at
-// Path=/ is not enough: the jar keys entries by (domain, path, name), so a cookie
-// stored under Path=/app or as a parent-domain cookie is a different entry and
-// would survive.
-func (c *Client) ClearCookies(u *url.URL) int {
+// send — only those named in names, when any are given — and returns how many of
+// them are actually gone. Expiring each name at Path=/ is not enough: the jar keys
+// entries by (domain, path, name), so a cookie stored under Path=/app or as a
+// parent-domain cookie is a different entry and would survive.
+func (c *Client) ClearCookies(u *url.URL, names ...string) int {
 	jar := c.http.Jar
 	if jar == nil {
 		return 0
 	}
-	before := len(jar.Cookies(u))
-	if tj, ok := jar.(*trackingJar); ok {
-		tj.clearVisible(u)
+	var only map[string]bool
+	if len(names) > 0 {
+		only = make(map[string]bool, len(names))
+		for _, n := range names {
+			only[n] = true
+		}
 	}
-	return before - len(jar.Cookies(u))
+	count := func() int {
+		n := 0
+		for _, ck := range jar.Cookies(u) {
+			if only == nil || only[ck.Name] {
+				n++
+			}
+		}
+		return n
+	}
+	before := count()
+	if tj, ok := jar.(*trackingJar); ok {
+		tj.clearVisible(u, only)
+	}
+	return before - count()
+}
+
+// CookieDetail is a cookie a request to some URL carries, with the attributes
+// the jar stored it under. HttpOnly cookies are included: this is the operator's
+// view, not document.cookie's.
+type CookieDetail struct {
+	Name, Value string
+	// Domain is the cookie's domain; HostOnly means it was set without a Domain
+	// attribute and is sent to that exact host only.
+	Domain   string
+	HostOnly bool
+	Path     string
+	Secure   bool
+	HTTPOnly bool
+	SameSite string    // as set ("Strict", "Lax", "None"), or empty; not enforced
+	Expires  time.Time // zero for a session cookie
+}
+
+// CookieDetails returns the cookies a request to u would carry, in the order it
+// would carry them, each with its stored attributes. A cookie the jar holds that
+// the attribute record cannot account for is listed by name and value only.
+func (c *Client) CookieDetails(u *url.URL) []CookieDetail {
+	jar := c.http.Jar
+	if jar == nil {
+		return nil
+	}
+	tj, ok := jar.(*trackingJar)
+	if !ok {
+		var out []CookieDetail
+		for _, ck := range jar.Cookies(u) {
+			out = append(out, CookieDetail{Name: ck.Name, Value: ck.Value})
+		}
+		return out
+	}
+	host, ok := jarHost(u)
+	if !ok {
+		return nil
+	}
+	path := u.Path
+	if path == "" {
+		path = "/"
+	}
+	https := u.Scheme == "https"
+	tj.mu.Lock()
+	defer tj.mu.Unlock()
+	now := time.Now()
+	type nameValue struct{ name, value string }
+	byPair := map[nameValue][]CookieDetail{}
+	for k, e := range tj.entries {
+		if e.expired(now) || !e.visible(k, https, host, path) {
+			continue
+		}
+		nv := nameValue{k.name, e.value}
+		byPair[nv] = append(byPair[nv], CookieDetail{
+			Name: k.name, Value: e.value, Domain: k.domain, HostOnly: e.hostOnly, Path: k.path,
+			Secure: e.secure, HTTPOnly: e.httpOnly, SameSite: e.sameSite, Expires: e.expires,
+		})
+	}
+	// The jar sends a name's longer paths first; take entries in that order.
+	for _, ds := range byPair {
+		sort.Slice(ds, func(a, b int) bool { return len(ds[a].Path) > len(ds[b].Path) })
+	}
+	cks := tj.Cookies(u)
+	out := make([]CookieDetail, 0, len(cks))
+	for _, ck := range cks {
+		nv := nameValue{ck.Name, ck.Value}
+		if ds := byPair[nv]; len(ds) > 0 {
+			out = append(out, ds[0])
+			byPair[nv] = ds[1:]
+			continue
+		}
+		out = append(out, CookieDetail{Name: ck.Name, Value: ck.Value})
+	}
+	return out
+}
+
+// SetCookiesChecked stores cookies as received from u after checking each the
+// way a browser would accept it, and stores none when any fails: the name and
+// value are valid, a Domain domain-matches u's host and is not a public suffix
+// (nor, on an IP host, anything but the host itself), a Path starts with "/", a
+// Secure cookie needs a secure origin, and an insecure origin may not overwrite
+// or shadow a live Secure cookie. The error names the cookie and the rule.
+func (c *Client) SetCookiesChecked(u *url.URL, cookies []*http.Cookie) error {
+	jar := c.http.Jar
+	if jar == nil {
+		return errors.New("the session has no cookie jar")
+	}
+	host, ok := jarHost(u)
+	if !ok {
+		return fmt.Errorf("cookies need an http(s) URL, got %q", u.Scheme)
+	}
+	tj, _ := jar.(*trackingJar)
+	if tj != nil {
+		tj.mu.Lock()
+		defer tj.mu.Unlock()
+	}
+	now := time.Now()
+	for _, ck := range cookies {
+		if err := checkCookie(u, host, ck); err != nil {
+			return fmt.Errorf("cookie %q: %w", ck.Name, err)
+		}
+		if tj != nil && !secureOrigin(u, host) && tj.blockedInsecure(host, u.Path, ck, now) {
+			return fmt.Errorf("cookie %q: a Secure cookie of that name covers it, and %s is not a secure origin, so it cannot overwrite it (RFC 6265bis): use an https URL", ck.Name, u.Scheme+"://"+u.Host)
+		}
+	}
+	if tj != nil {
+		tj.setLocked(u, cookies, true)
+	} else {
+		jar.SetCookies(u, cookies)
+	}
+	return nil
+}
+
+// checkCookie is SetCookiesChecked's per-cookie rule set, short of the jar state.
+func checkCookie(u *url.URL, host string, ck *http.Cookie) error {
+	if ck.Name == "" {
+		return errors.New("name is required")
+	}
+	// Valid also checks Domain, but more loosely than the jar (it accepts a
+	// public suffix and any host), so the domain rules follow separately.
+	d := *ck
+	d.Domain = ""
+	if err := d.Valid(); err != nil {
+		return err
+	}
+	if ck.Path != "" && ck.Path[0] != '/' {
+		return fmt.Errorf("path %q must start with /", ck.Path)
+	}
+	if ck.Domain != "" {
+		dom := strings.ToLower(strings.TrimPrefix(ck.Domain, "."))
+		if _, _, ok := cookieDomain(host, ck.Domain); !ok {
+			if net.ParseIP(host) != nil {
+				return fmt.Errorf("domain %q does not domain-match the URL's host %q (an IP host's cookies take no other domain)", ck.Domain, host)
+			}
+			if ps := publicsuffix.List.PublicSuffix(dom); ps == dom {
+				return fmt.Errorf("domain %q is a public suffix; a cookie for it would reach every site under it", ck.Domain)
+			}
+			return fmt.Errorf("domain %q does not domain-match the URL's host %q (it must be the host or a parent of it)", ck.Domain, host)
+		}
+	}
+	if ck.Secure && !secureOrigin(u, host) {
+		return fmt.Errorf("secure cookies can only be set from a secure origin; %s is not (RFC 6265bis): use an https URL", u.Scheme+"://"+u.Host)
+	}
+	return nil
+}
+
+// sameSiteName is the attribute value a SameSite mode was set with.
+func sameSiteName(m http.SameSite) string {
+	switch m {
+	case http.SameSiteStrictMode:
+		return "Strict"
+	case http.SameSiteLaxMode:
+		return "Lax"
+	case http.SameSiteNoneMode:
+		return "None"
+	}
+	return ""
 }
 
 // jarHost is net/http/cookiejar's canonical host: no port, no trailing dot,
