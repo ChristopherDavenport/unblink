@@ -183,7 +183,12 @@ type bridge struct {
 	// classic scripts run, "interactive" from then until DOMContentLoaded has been
 	// dispatched, "complete" before load. Empty (a bridge that hosts no page
 	// load: an extension background) reads as "complete". See setReadyState.
-	readyState     string
+	readyState string
+	// loadDelay counts the script-inserted scripts and stylesheets still being
+	// loaded that delay the window load event; loadWaiting is set when
+	// fireLifecycle reached load while some were. See delayLoad.
+	loadDelay      int
+	loadWaiting    bool
 	attrMapCache   map[*html.Node]*goja.Object            // el.attributes (live NamedNodeMap)
 	attrNodeCache  map[*html.Node]map[string]*goja.Object // stable Attr objects
 	indexedIterFn  goja.Value                             // shared @@iterator for index/length collections

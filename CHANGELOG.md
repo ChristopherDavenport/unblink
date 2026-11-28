@@ -23,6 +23,15 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   its title (`crates-home` 0.000 → 0.960, `crates-serde` 0.000 → 0.897). Such a
   link now fires `load` on a later task, inside the settle bracket. Nothing is
   fetched, because there is no CSSOM to apply the sheet to.
+- **Window `load` fired before scripts that other scripts had inserted.**
+  `DOMContentLoaded`, `readyState` "complete" and `load` were dispatched back
+  to back once the document's own scripts had run, while a script an inline
+  script had inserted was still being fetched. A bundle that ends with
+  `window.onload = init` (hackerweb's) then never ran its init. As in a
+  browser, `readyState` "complete" and `load` now wait until every script and
+  stylesheet inserted before them has loaded or failed. `DOMContentLoaded` is
+  unchanged. `hackerweb` still scores ~0 under replay: its data comes from a
+  Worker whose requests the capture does not record.
 
 ## v0.27.0 — 2026-11-28
 

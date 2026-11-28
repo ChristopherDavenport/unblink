@@ -99,10 +99,12 @@ func (b *bridge) loadInsertedStylesheet(n *html.Node) {
 	// The ADR 0004 bracket: the queued event holds the settle until it has run.
 	b.pending.Add(1)
 	keep := b.acquireKeepalive()
+	loaded := b.delayLoad()
 	if !b.loop.RunOnLoop(func(*goja.Runtime) {
 		defer b.pending.Add(-1)
 		defer b.releaseKeepalive(keep)
 		b.fireScriptEvent(n, "load")
+		loaded()
 	}) { // the loop is shutting down: nothing will run the event
 		b.releaseKeepalive(keep)
 		b.pending.Add(-1)
@@ -152,6 +154,7 @@ func isClassicScriptType(n *html.Node) bool {
 func (b *bridge) loadExternalScript(n *html.Node, src string) {
 	b.pending.Add(1)
 	keep := b.acquireKeepalive()
+	loaded := b.delayLoad()
 	integrity := ""
 	if b.sriEnabled {
 		integrity = getAttr(n, "integrity")
@@ -200,6 +203,7 @@ func (b *bridge) loadExternalScript(n *html.Node, src string) {
 			} else {
 				b.fireScriptEvent(n, "error")
 			}
+			loaded()
 			b.releaseKeepalive(keep)
 			b.pending.Add(-1)
 		})

@@ -632,16 +632,50 @@ func (b *bridge) setReadyState(state string) {
 
 // fireLifecycle finishes the load sequence after the page's scripts have run:
 // DOMContentLoaded (document, bubbling to window), readyState "complete", then
-// load (window).
+// load (window). While a script-inserted script or stylesheet is still loading,
+// readyState and load wait for it (delayLoad), as in a browser.
 func (b *bridge) fireLifecycle() {
 	b.setReadyState("interactive") // idempotent: normally set once the classic scripts finished
 	b.markNavTiming("domContentLoadedEventStart")
 	b.dispatchOnDocument(b.newEvent("DOMContentLoaded", true, false, b.documentObj))
 	b.markNavTiming("domContentLoadedEventEnd")
+	if b.loadDelay > 0 {
+		b.loadWaiting = true
+		return
+	}
+	b.fireLoad()
+}
+
+// fireLoad sets readyState "complete" and dispatches window load.
+func (b *bridge) fireLoad() {
 	b.setReadyState("complete")
 	b.markNavTiming("loadEventStart")
 	b.dispatchOnWindow(b.newEvent("load", false, false, b.windowObj))
 	b.markNavTiming("loadEventEnd")
+}
+
+// delayLoad marks one inserted script or stylesheet as delaying the load
+// event, and returns the function its load or error handling calls once its
+// own event has been dispatched; when it is the last one, the deferred
+// window load fires there. An HTML document's load waits for every such fetch
+// started before it, so code a loaded script sets up for load still sees it:
+// hackerweb's bundle, inserted by an inline script, ends with
+// `window.onload = hw.init`, and load had already fired when it ran. Once
+// load has fired (or for a bridge with no page load) nothing is delayed. Call
+// both on the loop goroutine. The loads carry their own timeouts and the
+// render its budget, so a load cannot be held forever.
+func (b *bridge) delayLoad() (done func()) {
+	if b.readyState == "complete" || b.readyState == "" {
+		return func() {}
+	}
+	b.loadDelay++
+	return func() {
+		b.loadDelay--
+		if b.loadDelay == 0 && b.loadWaiting {
+			b.loadWaiting = false
+			b.fireLoad()
+		}
+	}
 }
 
 // markNavTiming records "now" for one milestone of the page load on
