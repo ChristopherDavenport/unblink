@@ -578,6 +578,26 @@ func (b *bridge) installElementProto() {
 	b.protoMethod(p, "hasAttribute", func(n *html.Node, call goja.FunctionCall) goja.Value {
 		return vm.ToValue(hasAttr(n, call.Argument(0).String()))
 	})
+	// The namespaced forms (attrns.go). Ember's renderer sets SVG icons'
+	// xlink:href through setAttributeNS; without it the first render threw.
+	b.protoMethod(p, "getAttributeNS", func(n *html.Node, call goja.FunctionCall) goja.Value {
+		i := attrIndexNS(n, nsArg(call.Argument(0)), call.Argument(1).String())
+		if i < 0 {
+			return goja.Null()
+		}
+		return vm.ToValue(n.Attr[i].Val)
+	})
+	b.protoMethod(p, "hasAttributeNS", func(n *html.Node, call goja.FunctionCall) goja.Value {
+		return vm.ToValue(attrIndexNS(n, nsArg(call.Argument(0)), call.Argument(1).String()) >= 0)
+	})
+	b.protoMethod(p, "setAttributeNS", func(n *html.Node, call goja.FunctionCall) goja.Value {
+		b.setAttrNS(n, nsArg(call.Argument(0)), call.Argument(1).String(), call.Argument(2).String())
+		return goja.Undefined()
+	})
+	b.protoMethod(p, "removeAttributeNS", func(n *html.Node, call goja.FunctionCall) goja.Value {
+		b.removeAttrNS(n, nsArg(call.Argument(0)), call.Argument(1).String())
+		return goja.Undefined()
+	})
 	b.protoMethod(p, "hasAttributes", func(n *html.Node, _ goja.FunctionCall) goja.Value {
 		return vm.ToValue(len(n.Attr) > 0)
 	})

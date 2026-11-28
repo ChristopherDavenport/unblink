@@ -3,6 +3,20 @@
 All notable changes are recorded here. Earlier history lives in the phase log of
 [docs/architecture.md](docs/architecture.md).
 
+## Unreleased
+
+### Fixed
+
+- **`setAttributeNS` and the other namespaced attribute methods were
+  missing.** Ember's renderer sets an SVG icon's `xlink:href` with
+  `setAttributeNS`, and the `TypeError` aborted the app's first render, so the
+  `emberobserver` corpus page rendered nothing (recall 0.000 → 0.997).
+  `getAttributeNS`, `hasAttributeNS`, `setAttributeNS` and `removeAttributeNS`
+  now work on every element. A script's attribute is stored under its qualified
+  name, as `setAttribute` stores it. The namespace URI is recovered from the
+  `xlink`, `xml` and `xmlns` prefixes, so a parsed `<use xlink:href>` is found
+  as well. Any other namespace is matched on the local name alone.
+
 ## v0.27.0 — 2026-11-28
 
 ### Security
