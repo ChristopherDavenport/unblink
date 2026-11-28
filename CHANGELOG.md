@@ -74,6 +74,19 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   57 and 96 bytes and are still discarded. The margin is thin and is spelled
   out in the ADR 0023 amendment.
 
+- **Three sources of false `js_errors` are gone.** `supports()` threw a
+  TypeError on every reflected token list, because none had a set of supported
+  tokens; `iframe.sandbox` now answers for the `allow-*` keywords and the
+  `blocking` lists of `<link>`, `<script>` and `<style>` for `render`, while
+  `link.sizes` and `output.htmlFor`, which define none, still throw as
+  specified. AdSense's `show_ads_impl.js` raised it on `caniuse-grid`, and
+  scripts on `githubstatus` and `csstricks-flexbox` did too; all three are gone
+  on the corpus. An empty inline `<script>` (classic,
+  module or import map) is skipped before CSP looks at it, as in a browser,
+  instead of being reported as a CSP violation; a script of whitespace is still
+  checked; this was the CSP error on `lit-home` and `lit-docs`. The IndexedDB
+  stand-in's transactions now have `objectStoreNames`, which Dexie reads.
+
 ## v0.26.0 — 2026-11-28
 
 ### Security

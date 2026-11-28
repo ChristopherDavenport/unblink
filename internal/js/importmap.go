@@ -392,6 +392,9 @@ func (b *bridge) acquireImportMap(doc *html.Node) {
 			continue
 		}
 		text := scriptText(n)
+		if text == "" { // never prepared, so neither checked by CSP nor the document's map
+			continue
+		}
 		if !b.cspAllowInlineElement(`inline <script type="importmap">`, text, b.nodeNonce(n)) {
 			continue
 		}

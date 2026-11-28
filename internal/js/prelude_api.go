@@ -3207,8 +3207,13 @@ const preludeAPIJS = `
         },
         deleteObjectStore: function (storeName) { delete entry.stores[storeName]; db.objectStoreNames = idbStringList(Object.keys(entry.stores)); },
         transaction: function (names, mode) {
+          // The scope's names, deduplicated and sorted, as a DOMStringList. Dexie
+          // reads it to map each table to its store.
+          var scope = (typeof names === 'string' ? [names] : Array.prototype.slice.call(names || [])).map(String)
+            .filter(function (n, i, a) { return a.indexOf(n) === i; }).sort();
           var tx = {
             db: db, mode: mode || 'readonly', error: null, oncomplete: null, onerror: null, onabort: null, __l: {},
+            objectStoreNames: idbStringList(scope),
             addEventListener: function (t, f) { (this.__l[t] = this.__l[t] || []).push(f); }, removeEventListener: noop, dispatchEvent: function () { return true; },
             objectStore: function (storeName) { var rec = entry.stores[storeName]; if (!rec) throw new Error('NotFoundError: object store ' + storeName + ' not found'); return idbMakeStore(rec); },
             abort: noop, commit: noop
@@ -3239,6 +3244,8 @@ const preludeAPIJS = `
           if (upgrade && (typeof req.onupgradeneeded === 'function' || (req.__l.upgradeneeded && req.__l.upgradeneeded.length))) {
             var vtx = {
               db: db, mode: 'versionchange', error: null, oncomplete: null, onerror: null, onabort: null, __l: {},
+              // An upgrade's scope is every store, including those it creates.
+              get objectStoreNames() { return idbStringList(Object.keys(entry.stores).sort()); },
               addEventListener: function (t, f) { (this.__l[t] = this.__l[t] || []).push(f); }, removeEventListener: noop, dispatchEvent: function () { return true; },
               objectStore: function (sn) { var rec = entry.stores[sn]; if (!rec) throw new Error('NotFoundError: ' + sn); return idbMakeStore(rec); },
               abort: noop

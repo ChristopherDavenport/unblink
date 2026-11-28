@@ -265,6 +265,28 @@ func TestIndexedDBStub(t *testing.T) {
 	}
 }
 
+// A transaction's objectStoreNames is its scope, sorted, as a DOMStringList; an
+// upgrade's is every store, including those it creates. Dexie reads it.
+func TestIndexedDBTransactionObjectStoreNames(t *testing.T) {
+	wantJS(t, `<p></p>`, `
+		var out = [];
+		var open = indexedDB.open('names-db', 1);
+		open.onupgradeneeded = function (e) {
+			var db = e.target.result, tx = e.target.transaction;
+			db.createObjectStore('b');
+			out.push(tx.objectStoreNames.length);
+			db.createObjectStore('a');
+			out.push(tx.objectStoreNames.length + ':' + tx.objectStoreNames.item(0) + tx.objectStoreNames.item(1));
+		};
+		open.onsuccess = function (e) {
+			var db = e.target.result;
+			var names = db.transaction(['b', 'a', 'b'], 'readonly').objectStoreNames;
+			out.push(names.length + ':' + names[0] + names[1] + ':' + names.contains('a') + names.contains('c'));
+			out.push(db.transaction('a').objectStoreNames.item(0));
+			done(out.join('|'));
+		};`, "1|2:ab|2:ab:truefalse|a")
+}
+
 // TestTier1LiveContext confirms every Tier 1 surface is also installed in the
 // persistent (interact/session) runtime, not just one-shot Render.
 func TestTier1LiveContext(t *testing.T) {

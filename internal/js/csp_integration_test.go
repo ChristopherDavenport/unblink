@@ -326,3 +326,30 @@ func TestCSPDisabledBypass(t *testing.T) {
 		t.Errorf("#out = %q, want ran (DisableCSP bypasses enforcement)", got)
 	}
 }
+
+// An empty inline script is skipped before CSP sees it, as the HTML "prepare the
+// script element" steps do and Chromium reports nothing: it is not a violation.
+// Whitespace is not empty, and a non-empty script is still blocked.
+func TestCSPEmptyInlineScriptIsNotAViolation(t *testing.T) {
+	cases := []struct {
+		name, markup string
+		violation    bool
+	}{
+		{"empty classic", `<script></script>`, false},
+		{"empty module with an href", `<script type="module" href="/m.js"></script>`, false},
+		{"empty import map", `<script type="importmap"></script>`, false},
+		{"empty src attribute", `<script src=""></script>`, false},
+		{"whitespace classic", "<script> \n </script>", true},
+		{"non-empty classic", `<script>window.x = 1;</script>`, true},
+		{"non-empty module", `<script type="module">window.x = 1;</script>`, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			page := `<html><body>` + c.markup + `</body></html>`
+			_, diag := renderCSP(t, page, "https://example.com/p", cspHeader("script-src 'self'"), &cspRecordTransport{bodies: map[string]string{}})
+			if got := hasCSPError(diag); got != c.violation {
+				t.Errorf("CSP violation reported = %v, want %v (errors %v)", got, c.violation, diag.Errors)
+			}
+		})
+	}
+}
