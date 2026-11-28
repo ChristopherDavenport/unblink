@@ -1895,22 +1895,31 @@ type InteractResult struct {
 	RenderWasDiscarded bool `json:"render_was_discarded,omitempty"`
 	// WaitMet is set only when the call carried wait_for/wait_text: true if the
 	// condition held before the settle ended, false if the budget elapsed first
-	// (the content the agent waited for is likely missing from Summary).
+	// (the content the agent waited for is likely missing from Summary) or an
+	// actions batch stopped before its last action.
 	WaitMet *bool `json:"wait_met,omitempty"`
+	// Actions reports each action of an actions batch that was attempted, in
+	// order; absent for a single action. The batch stops at the first action
+	// that matched nothing or could not run, and after one that requested a
+	// navigation, so it can be shorter than the batch. For a batch, Selector and
+	// Event are the last attempted action's and Matched is true only when every
+	// action ran and matched.
+	Actions []ActionOutcome `json:"actions,omitempty"`
 }
 
-// InteractRequest is one interact call. Session is required, and Selector is
-// too except for the keyboard events (keydown/keyup/keypress/type), which act on
-// the focused element when it is empty. Event defaults to "click" ("keydown" when
-// Keys is set). Value, when given, is written to the target form control before
-// the event fires (for type it is the text typed key by key; on a <select> it
-// names an option by value, else by text); Values names several options of a
-// <select multiple>. Key is the key for keydown/keyup/keypress; Keys is a
-// sequence of key presses for keydown; Modifiers are held for the action. Clear
-// and PressEnter apply to type. See validateInteract for the limits.
-// WaitFor/WaitText hold the post-action settle open until the selector resolves
-// and/or the text appears, within WaitTimeout (0: the engine's render budget;
-// capped at 30s like read's).
+// ActionOutcome is one attempted action of an interact actions batch.
+type ActionOutcome struct {
+	Index     int    `json:"index"`
+	Matched   bool   `json:"matched"`
+	Error     string `json:"error,omitempty"`     // why the action did not run (nothing was dispatched)
+	Navigated bool   `json:"navigated,omitempty"` // it requested a navigation; see pending_navigation
+}
+
+// InteractRequest is one interact call: a single action given by its fields,
+// or a batch in Actions (the two are exclusive). Session is required.
+// WaitFor/WaitText hold the settle after the (last) action open until the
+// selector resolves and/or the text appears, within WaitTimeout (0: the engine's
+// render budget; capped at 30s like read's).
 type InteractRequest struct {
 	Session     string
 	Selector    string
@@ -1922,9 +1931,39 @@ type InteractRequest struct {
 	Modifiers   []string
 	Clear       bool
 	PressEnter  bool
+	Actions     []InteractAction
 	WaitFor     string
 	WaitText    string
 	WaitTimeout time.Duration
+}
+
+// InteractAction is one action. Selector is required except for the keyboard
+// events (keydown/keyup/keypress/type), which act on the focused element when it
+// is empty. Event defaults to "click" ("keydown" when Keys is set). Value, when
+// given, is written to the target form control before the event fires (for type
+// it is the text typed key by key; on a <select> it names an option by value,
+// else by text); Values names several options of a <select multiple>. Key is the
+// key for keydown/keyup/keypress; Keys is a sequence of key presses for keydown;
+// Modifiers are held for the action. Clear and PressEnter apply to type. See
+// validateAction for the limits.
+type InteractAction struct {
+	Selector   string
+	Event      string
+	Value      string
+	Values     []string
+	Key        string
+	Keys       []string
+	Modifiers  []string
+	Clear      bool
+	PressEnter bool
+}
+
+// single is the request's own action fields as one action.
+func (r InteractRequest) single() InteractAction {
+	return InteractAction{
+		Selector: r.Selector, Event: r.Event, Value: r.Value, Values: r.Values, Key: r.Key,
+		Keys: r.Keys, Modifiers: r.Modifiers, Clear: r.Clear, PressEnter: r.PressEnter,
+	}
 }
 
 // Interact dispatches a DOM event (default "click") at the request's selector on
@@ -1936,11 +1975,11 @@ type InteractRequest struct {
 // is no replay. Requires WithJS; the flat-DOM model lets frameworks hydrate, so the
 // handlers they attach fire on dispatch. Never navigates.
 func (b *Browser) Interact(ctx context.Context, req InteractRequest) (*InteractResult, error) {
-	sessionID, selector := req.Session, req.Selector
+	sessionID := req.Session
 	if b.liveEngine == nil {
 		return nil, errf(ErrJSRequired, "interact requires JavaScript; start the server with --js")
 	}
-	act, err := validateInteract(req)
+	acts, err := validateInteract(req)
 	if err != nil {
 		return nil, err
 	}
@@ -1952,8 +1991,6 @@ func (b *Browser) Interact(ctx context.Context, req InteractRequest) (*InteractR
 	if cur == nil {
 		return nil, errNoCurrentPage(sessionID)
 	}
-	event := act.Type
-	act.WaitFor, act.WaitText, act.WaitTimeout = req.WaitFor, req.WaitText, req.WaitTimeout
 
 	wasDiscarded := cur.RenderDiag != nil && cur.RenderDiag.Discarded
 	lc, err := b.ensureLive(ctx, sess)
@@ -1968,21 +2005,56 @@ func (b *Browser) Interact(ctx context.Context, req InteractRequest) (*InteractR
 	// under-report). A freshly opened runtime replays scripts before v0 is
 	// read, so first-interact bracketing still covers only the dispatch.
 	v0, v0err := lc.DOMVersion(ctx)
-	res, err := lc.Dispatch(ctx, act)
-	if errors.Is(err, js.ErrRunaway) {
-		b.liveStopped(sess, lc)
-		return nil, errLiveStopped(sessionID)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if res.ActionErr != "" {
-		return nil, errf(ErrBadInput, "%s", res.ActionErr)
+	out := &InteractResult{RenderWasDiscarded: wasDiscarded}
+	var waitMet bool
+	if len(req.Actions) == 0 {
+		act := acts[0]
+		act.WaitFor, act.WaitText, act.WaitTimeout = req.WaitFor, req.WaitText, req.WaitTimeout
+		res, err := lc.Dispatch(ctx, act)
+		if errors.Is(err, js.ErrRunaway) {
+			b.liveStopped(sess, lc)
+			return nil, errLiveStopped(sessionID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if res.ActionErr != "" {
+			return nil, errf(ErrBadInput, "%s", res.ActionErr)
+		}
+		out.Selector, out.Event, out.Matched, out.JSErrors = req.Selector, act.Type, res.Matched, capErrors(res.Errors)
+		waitMet = res.WaitMet
+	} else {
+		var cond *js.WaitCondition
+		if req.WaitFor != "" || req.WaitText != "" {
+			cond = &js.WaitCondition{Selector: req.WaitFor, Text: req.WaitText}
+		}
+		res, err := lc.DispatchBatch(ctx, acts, cond, req.WaitTimeout)
+		if errors.Is(err, js.ErrRunaway) {
+			b.liveStopped(sess, lc)
+			return nil, errLiveStopped(sessionID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		out.Matched = len(res.Steps) == len(acts)
+		for i, st := range res.Steps {
+			o := ActionOutcome{Index: i, Matched: st.Matched, Error: st.Err, Navigated: st.Navigated}
+			if !st.Matched && o.Error == "" {
+				o.Error = "the selector matched no element"
+			}
+			out.Matched = out.Matched && st.Matched && st.Err == ""
+			out.Actions = append(out.Actions, o)
+		}
+		if n := len(res.Steps); n > 0 {
+			out.Selector, out.Event = req.Actions[n-1].Selector, acts[n-1].Type
+		}
+		out.JSErrors = capErrors(res.Errors)
+		waitMet = res.WaitMet
 	}
 	// A handler may have requested a cross-document navigation (location.href); read
 	// and clear it so the caller can follow it. Best-effort — a snapshot failure below
 	// still returns the nav signal.
-	nav, _ := lc.PendingNavigation(ctx)
+	out.PendingNavigation, _ = lc.PendingNavigation(ctx)
 	np, err := b.refreshFromLive(ctx, sess, lc)
 	if err != nil {
 		return nil, err
@@ -1996,21 +2068,11 @@ func (b *Browser) Interact(ctx context.Context, req InteractRequest) (*InteractR
 		b.liveStopped(sess, lc)
 		return nil, errLiveStopped(sessionID)
 	}
-
-	out := &InteractResult{
-		Summary:            summarize(np),
-		Selector:           selector,
-		Event:              event,
-		Matched:            res.Matched,
-		Changed:            v0err != nil || v1err != nil || v1 != v0,
-		Controls:           np.Meta.Controls,
-		JSErrors:           capErrors(res.Errors),
-		PendingNavigation:  nav,
-		RenderWasDiscarded: wasDiscarded,
-	}
+	out.Summary = summarize(np)
+	out.Changed = v0err != nil || v1err != nil || v1 != v0
+	out.Controls = np.Meta.Controls
 	if req.WaitFor != "" || req.WaitText != "" {
-		met := res.WaitMet
-		out.WaitMet = &met
+		out.WaitMet = &waitMet
 	}
 	return out, nil
 }

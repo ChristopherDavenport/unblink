@@ -82,6 +82,9 @@ type LiveContext interface {
 	// Dispatch fires one synthetic DOM event and settles, honoring any wait
 	// condition carried on the action.
 	Dispatch(ctx context.Context, action Action) (DispatchResult, error)
+	// DispatchBatch performs several actions in order as one operation, with a
+	// settle after each; cond (if non-nil) is waited for after the last.
+	DispatchBatch(ctx context.Context, actions []Action, cond *WaitCondition, waitTimeout time.Duration) (BatchResult, error)
 	// Wait lets the page run until cond holds and the page settles, or timeout
 	// elapses (0: the context's budget), and reports whether cond held.
 	Wait(ctx context.Context, cond WaitCondition, timeout time.Duration) (bool, error)
@@ -459,6 +462,21 @@ func (c *Context) run(ctx context.Context, waitSettle bool, cond *WaitCondition,
 
 // runBudget is run with an explicit settle budget (the hard cap follows it).
 func (c *Context) runBudget(ctx context.Context, budget time.Duration, waitSettle bool, cond *WaitCondition, stats *settleStats, fn func(vm *goja.Runtime)) error {
+	return c.runJob(ctx, budget, func(vm *goja.Runtime, done func()) {
+		fn(vm)
+		if waitSettle {
+			settlePoll(vm, c.loop, c.bridge, budget, cond, stats, done)
+		} else {
+			done()
+		}
+	})
+}
+
+// runJob runs one operation on the loop goroutine: job starts there and must
+// call done exactly once — at once, or later from a loop callback (a settle's
+// close), which lets one operation chain several settles. budget bounds the
+// whole operation (plus settleGrace) via vm.Interrupt. Operations are serialized.
+func (c *Context) runJob(ctx context.Context, budget time.Duration, job func(vm *goja.Runtime, done func())) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.runaway.Load() {
@@ -495,12 +513,7 @@ func (c *Context) runBudget(ctx context.Context, budget time.Duration, waitSettl
 		c.opSeq++
 		vm.ClearInterrupt()
 		c.wdMu.Unlock()
-		fn(vm)
-		if waitSettle {
-			settlePoll(vm, c.loop, c.bridge, budget, cond, stats, closeDone)
-		} else {
-			closeDone()
-		}
+		job(vm, closeDone)
 	})
 	if !scheduled {
 		if c.runaway.Load() {

@@ -119,3 +119,42 @@ func TestInteractInputWiring(t *testing.T) {
 		t.Errorf("bad modifier: error %q", e)
 	}
 }
+
+// actions reaches the browser as a batch and the result lists each attempted
+// action; mixing actions with the single-action fields is an error.
+func TestInteractActionsWiring(t *testing.T) {
+	call, u := mcpClient(t, `<html><body><h1>F</h1><input id="a"><input id="b"><button id="go">Go</button>
+		<script>
+		  document.getElementById('go').addEventListener('click', function () {
+		    var h = document.createElement('h2');
+		    h.textContent = 'sent ' + document.getElementById('a').value + '/' + document.getElementById('b').value;
+		    document.body.appendChild(h);
+		  });
+		</script></body></html>`)
+	if _, e := call("read", map[string]any{"url": u, "session": "s"}); e != "" {
+		t.Fatal(e)
+	}
+	r, e := call("interact", map[string]any{"session": "s", "actions": []map[string]any{
+		{"selector": "#a", "event": "type", "value": "one"},
+		{"selector": "#b", "event": "input", "value": "two"},
+		{"selector": "#go"},
+		{"selector": "#nope"},
+	}})
+	if e != "" {
+		t.Fatal(e)
+	}
+	if got := summaryHeadings(r); !strings.Contains(got, "sent one/two") {
+		t.Errorf("headings %q, want the submitted values", got)
+	}
+	acts, _ := r["actions"].([]any)
+	if len(acts) != 4 || r["matched"] != false {
+		t.Fatalf("matched %v, actions %v; want 4 entries and matched=false", r["matched"], acts)
+	}
+	last, _ := acts[3].(map[string]any)
+	if last["index"] != float64(3) || last["matched"] != false || last["error"] == nil {
+		t.Errorf("last entry %v, want index 3 unmatched with an error", last)
+	}
+	if _, e := call("interact", map[string]any{"session": "s", "selector": "#go", "actions": []map[string]any{{"selector": "#go"}}}); !strings.Contains(e, "not both") {
+		t.Errorf("mixed: error %q", e)
+	}
+}

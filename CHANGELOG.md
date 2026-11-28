@@ -87,6 +87,18 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   `event=input` write, and a shortcut such as Control+Enter could not be sent.
   A typed field fires `change` when the edit is committed, on Enter or when
   focus leaves it, not per key.
+- **`interact` runs several actions in one call.** New `actions` takes up to
+  20 actions, each with the single-action fields (`selector`, `event`,
+  `value`, `values`, `key`, `keys`, `modifiers`, `clear`, `press_enter`), and
+  runs them in order on the live page as one operation. Each action settles
+  before the next runs (at most a second; an idle page closes in
+  milliseconds), so a field or button a re-render adds is there for the action
+  that needs it, and `wait_for`/`wait_text` apply after the last. The batch
+  stops at the first action whose selector matches nothing or that cannot run,
+  and after one that requests a navigation; the result's `actions` lists each
+  attempted action as `{index, matched, error, navigated}`. Filling a form took
+  one round trip per field; passing `actions` with the single-action fields is
+  an error.
 
 ### Changed
 

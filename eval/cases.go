@@ -254,6 +254,38 @@ document.getElementById('start').addEventListener('click', function () {
 	}
 }
 
+// signupFormHost serves a script-rendered signup form that grows as it is
+// filled: the plan select and the submit button render only after the email
+// field gets input, on a timer like a framework re-render.
+func signupFormHost() Host {
+	return func() (http.Handler, error) {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<!doctype html><html><body>
+<h1>Create an account</h1><div id="app"><input id="email" aria-label="Email"><input id="name" aria-label="Name"></div>
+<script>
+var app = document.getElementById('app');
+document.getElementById('email').addEventListener('input', function once() {
+  this.removeEventListener('input', once);
+  setTimeout(function () {
+    app.insertAdjacentHTML('beforeend', '<select id="plan"><option value="">Plan</option><option value="team">Team plan</option></select><button id="create">Create account</button>');
+    document.getElementById('create').addEventListener('click', function () {
+      var p = document.createElement('p');
+      p.textContent = 'signup-sentinel: created ' + document.getElementById('name').value + ' on the ' +
+        document.getElementById('plan').value + ' plan, confirmation sent to ' + document.getElementById('email').value + '.';
+      document.body.appendChild(p);
+    });
+  }, 50);
+});
+</script></body></html>`)
+		}), nil
+	}
+}
+
 // autocompleteHost serves a classic keyup-driven autocomplete: suggestions are
 // rendered from the field's value on each keyup, so only real per-key input
 // (interact event=type) reaches them — a one-shot value write fires no keyup.
@@ -1261,6 +1293,31 @@ func cases() []Case {
 				InteractChanged(2, true),
 				WaitMet(2, true),
 				Recall(3, "polled-result-sentinel"),
+			},
+			Floor:    0.9,
+			MustPass: true,
+		},
+		{
+			// A form that grows as it is filled, completed and submitted in one
+			// interact call: actions runs in order with a settle after each, so the
+			// fields a re-render adds exist when their action runs.
+			Name:    "interact-actions-signup",
+			Host:    signupFormHost(),
+			Browser: []browser.Option{browser.WithJS(2 * time.Second)},
+			Steps: []Step{
+				{Tool: "session", Args: map[string]any{"action": "new", "session": "su"}},
+				{Tool: "browse", Path: "/", Args: map[string]any{"session": "su"}},
+				{Tool: "interact", Args: map[string]any{"session": "su", "actions": []map[string]any{
+					{"selector": "#email", "event": "type", "value": "ana@example.com"},
+					{"selector": "#name", "event": "type", "value": "Ana"},
+					{"selector": "#plan", "event": "change", "value": "Team plan"},
+					{"selector": "#create"},
+				}}},
+				{Tool: "read", Args: map[string]any{"session": "su", "use_current": true, "mode": "full"}},
+			},
+			Scorers: []Scorer{
+				InteractChanged(2, true),
+				Recall(3, "signup-sentinel: created Ana on the team plan, confirmation sent to ana@example.com"),
 			},
 			Floor:    0.9,
 			MustPass: true,

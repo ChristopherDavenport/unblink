@@ -514,16 +514,17 @@ func (s *Server) handleCookies(_ context.Context, _ *mcp.CallToolRequest, args c
 // --- interact ---
 
 type interactArgs struct {
-	Session    string   `json:"session" jsonschema:"the session whose current page to act on (required)"`
-	Selector   string   `json:"selector,omitempty" jsonschema:"CSS selector for the target element (use the controls tool to discover selectors). Required except for keydown/keyup/keypress/type, which act on the focused element when it is omitted"`
-	Event      string   `json:"event,omitempty" jsonschema:"interaction to dispatch: click (default; a full press gesture that activates press/pointer-based widgets), dblclick, contextmenu (right-button press), hover, focus, input (set value in one write + one input event), change, type (focus, then type value key by key), keydown, keyup, keypress, or submit"`
-	Value      string   `json:"value,omitempty" jsonschema:"for input/change: the value written to the control before the event; on a <select>, the option to choose by value, else by visible text. For type: the text typed one key at a time (at most 2048 characters). With keydown: written before the key is pressed"`
-	Values     []string `json:"values,omitempty" jsonschema:"options to select on a <select multiple>, each by value or visible text (replaces the selection); use with event=change"`
-	Key        string   `json:"key,omitempty" jsonschema:"key to press for event=keydown/keyup/keypress, e.g. Enter, Escape, Tab, ArrowDown, a single character, or a chord like Control+a (defaults to Enter); Enter on an input inside a form submits it"`
-	Keys       []string `json:"keys,omitempty" jsonschema:"key presses to send in order (implies event=keydown; at most 256), each a key name (Enter, Tab, Backspace, Delete, ArrowDown, Escape, Space, F5…), one character, or a chord joining modifiers with + (Control+a, Shift+Tab). A character is typed into a text control at its caret; Backspace/Delete edit it; Control+a selects all"`
-	Modifiers  []string `json:"modifiers,omitempty" jsonschema:"modifier keys held for the whole action: Shift, Control, Alt, Meta. Sets ctrlKey/shiftKey/altKey/metaKey on its mouse and keyboard events (e.g. a Control+click)"`
-	Clear      bool     `json:"clear,omitempty" jsonschema:"for event=type: empty the control first (select all, then Backspace)"`
-	PressEnter bool     `json:"press_enter,omitempty" jsonschema:"for event=type: press Enter after typing (submits an input's form)"`
+	Session    string               `json:"session" jsonschema:"the session whose current page to act on (required)"`
+	Selector   string               `json:"selector,omitempty" jsonschema:"CSS selector for the target element (use the controls tool to discover selectors). Required except for keydown/keyup/keypress/type, which act on the focused element when it is omitted"`
+	Event      string               `json:"event,omitempty" jsonschema:"interaction to dispatch: click (default; a full press gesture that activates press/pointer-based widgets), dblclick, contextmenu (right-button press), hover, focus, input (set value in one write + one input event), change, type (focus, then type value key by key), keydown, keyup, keypress, or submit"`
+	Value      string               `json:"value,omitempty" jsonschema:"for input/change: the value written to the control before the event; on a <select>, the option to choose by value, else by visible text. For type: the text typed one key at a time (at most 2048 characters). With keydown: written before the key is pressed"`
+	Values     []string             `json:"values,omitempty" jsonschema:"options to select on a <select multiple>, each by value or visible text (replaces the selection); use with event=change"`
+	Key        string               `json:"key,omitempty" jsonschema:"key to press for event=keydown/keyup/keypress, e.g. Enter, Escape, Tab, ArrowDown, a single character, or a chord like Control+a (defaults to Enter); Enter on an input inside a form submits it"`
+	Keys       []string             `json:"keys,omitempty" jsonschema:"key presses to send in order (implies event=keydown; at most 256), each a key name (Enter, Tab, Backspace, Delete, ArrowDown, Escape, Space, F5…), one character, or a chord joining modifiers with + (Control+a, Shift+Tab). A character is typed into a text control at its caret; Backspace/Delete edit it; Control+a selects all"`
+	Modifiers  []string             `json:"modifiers,omitempty" jsonschema:"modifier keys held for the whole action: Shift, Control, Alt, Meta. Sets ctrlKey/shiftKey/altKey/metaKey on its mouse and keyboard events (e.g. a Control+click)"`
+	Clear      bool                 `json:"clear,omitempty" jsonschema:"for event=type: empty the control first (select all, then Backspace)"`
+	PressEnter bool                 `json:"press_enter,omitempty" jsonschema:"for event=type: press Enter after typing (submits an input's form)"`
+	Actions    []interactActionArgs `json:"actions,omitempty" jsonschema:"several actions to run in order in one call (at most 20), instead of the single-action fields above (passing both is an error); each settles before the next runs. The batch stops at the first action whose selector matches nothing or that cannot run, and after one that requests a navigation; the result's actions lists each attempted action as {index, matched, error, navigated}. wait_for/wait_text apply after the last action"`
 	// wait_for/wait_text mirror read's: hold the post-action settle open for content
 	// the action triggers later (a debounced search, a polled status, a slow fetch).
 	WaitFor     string `json:"wait_for,omitempty" jsonschema:"CSS selector to wait for in the live DOM after the action before returning. wait_met in the result reports whether it appeared"`
@@ -531,11 +532,31 @@ type interactArgs struct {
 	WaitTimeout int    `json:"wait_timeout,omitempty" jsonschema:"seconds to wait for wait_for/wait_text before giving up (default ~5s, capped at 30s)"`
 }
 
+// interactActionArgs is one entry of interact's actions; each field means what
+// the same-named single-action parameter does.
+type interactActionArgs struct {
+	Selector   string   `json:"selector,omitempty" jsonschema:"CSS selector for the target element (as the top-level selector)"`
+	Event      string   `json:"event,omitempty" jsonschema:"interaction to dispatch (as the top-level event; default click)"`
+	Value      string   `json:"value,omitempty" jsonschema:"as the top-level value"`
+	Values     []string `json:"values,omitempty" jsonschema:"as the top-level values"`
+	Key        string   `json:"key,omitempty" jsonschema:"as the top-level key"`
+	Keys       []string `json:"keys,omitempty" jsonschema:"as the top-level keys"`
+	Modifiers  []string `json:"modifiers,omitempty" jsonschema:"as the top-level modifiers"`
+	Clear      bool     `json:"clear,omitempty" jsonschema:"as the top-level clear"`
+	PressEnter bool     `json:"press_enter,omitempty" jsonschema:"as the top-level press_enter"`
+}
+
 func (s *Server) handleInteract(ctx context.Context, _ *mcp.CallToolRequest, args interactArgs) (*mcp.CallToolResult, browser.InteractResult, error) {
 	req := browser.InteractRequest{
 		Session: args.Session, Selector: args.Selector, Event: args.Event, Value: args.Value, Values: args.Values,
 		Key: args.Key, Keys: args.Keys, Modifiers: args.Modifiers, Clear: args.Clear, PressEnter: args.PressEnter,
 		WaitFor: args.WaitFor, WaitText: args.WaitText,
+	}
+	for _, a := range args.Actions {
+		req.Actions = append(req.Actions, browser.InteractAction{
+			Selector: a.Selector, Event: a.Event, Value: a.Value, Values: a.Values, Key: a.Key,
+			Keys: a.Keys, Modifiers: a.Modifiers, Clear: a.Clear, PressEnter: a.PressEnter,
+		})
 	}
 	if args.WaitTimeout > 0 {
 		req.WaitTimeout = time.Duration(args.WaitTimeout) * time.Second

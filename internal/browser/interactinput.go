@@ -15,11 +15,40 @@ const (
 	maxInteractKeyLen    = 64   // bytes in one key / chord
 	maxInteractValues    = 256  // entries in values
 	maxInteractTypeChars = 2048 // characters typed by event=type
+	maxInteractActions   = 20   // actions in one batch
 )
 
-// validateInteract checks an interact request's action fields and turns them
-// into the engine's js.Action. Errors are ErrBadInput naming the field to fix.
-func validateInteract(req InteractRequest) (js.Action, error) {
+// validateInteract checks an interact request and turns it into the engine's
+// actions: the single action its own fields describe, or its Actions batch.
+// Errors are ErrBadInput naming the field to fix.
+func validateInteract(req InteractRequest) ([]js.Action, error) {
+	if len(req.Actions) == 0 {
+		a, err := validateAction(req.single())
+		if err != nil {
+			return nil, err
+		}
+		return []js.Action{a}, nil
+	}
+	if s := req.single(); s.Selector != "" || s.Event != "" || s.Value != "" || len(s.Values) > 0 ||
+		s.Key != "" || len(s.Keys) > 0 || len(s.Modifiers) > 0 || s.Clear || s.PressEnter {
+		return nil, errf(ErrBadInput, "pass actions or the single-action fields (selector, event, value, values, key, keys, modifiers, clear, press_enter), not both")
+	}
+	if len(req.Actions) > maxInteractActions {
+		return nil, errf(ErrBadInput, "actions has %d entries; at most %d", len(req.Actions), maxInteractActions)
+	}
+	out := make([]js.Action, len(req.Actions))
+	for i, ra := range req.Actions {
+		a, err := validateAction(ra)
+		if err != nil {
+			return nil, errf(ErrBadInput, "actions[%d]: %s", i, err.Error())
+		}
+		out[i] = a
+	}
+	return out, nil
+}
+
+// validateAction checks one action's fields and turns them into a js.Action.
+func validateAction(req InteractAction) (js.Action, error) {
 	event := strings.TrimSpace(req.Event)
 	if event == "" {
 		event = "click"
