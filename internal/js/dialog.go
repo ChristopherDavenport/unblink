@@ -66,4 +66,5 @@ func (b *bridge) dialogReturn(n *html.Node, v string) {
 		b.dialogReturns = make(map[*html.Node]string)
 	}
 	b.dialogReturns[n] = v
+	trimNodeState(b, b.dialogReturns, &b.dialogReturnsBound)
 }

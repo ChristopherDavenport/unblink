@@ -450,6 +450,7 @@ func (b *bridge) setCaret(n *html.Node, pos, units int) {
 		b.textSelections = make(map[*html.Node]*textSelection)
 	}
 	b.textSelections[n] = &textSelection{start: pos, end: pos, dir: "none"}
+	trimNodeState(b, b.textSelections, &b.textSelectionsBound)
 }
 
 // insertText types s at n's caret, replacing any selection: beforeinput
@@ -527,6 +528,7 @@ func (b *bridge) selectAllText(n *html.Node) {
 		b.textSelections = make(map[*html.Node]*textSelection)
 	}
 	b.textSelections[n] = &textSelection{start: 0, end: units, dir: "none"}
+	trimNodeState(b, b.textSelections, &b.textSelectionsBound)
 }
 
 // noteEdit records the value a control had before the user's first edit since
@@ -537,6 +539,7 @@ func (b *bridge) noteEdit(n *html.Node) {
 	}
 	if _, ok := b.editStart[n]; !ok {
 		b.editStart[n] = controlText(n)
+		trimNodeState(b, b.editStart, &b.editStartBound)
 	}
 }
 

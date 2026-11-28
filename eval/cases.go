@@ -478,6 +478,48 @@ func navHost() Host {
 	}
 }
 
+// submitButtonHost serves a search form whose action is absolute (so the
+// submission's URL does not depend on the test server's port).
+func submitButtonHost() Host {
+	return func() (http.Handler, error) {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<!doctype html><html><body>
+<h1>Catalogue</h1>
+<form action="https://example.com/search"><input name="q" value="quince"><input type="hidden" name="scope" value="all"><button id="find">Find</button></form>
+</body></html>`)
+		}), nil
+	}
+}
+
+// confirmDeleteHost serves an invoice list whose delete button asks confirm()
+// before removing the row.
+func confirmDeleteHost() Host {
+	return func() (http.Handler, error) {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<!doctype html><html><body>
+<h1>Invoices</h1><ul id="list"><li id="row-42">invoice-sentinel: invoice 42 for the harbour survey, due in March. <button id="delete-42">Delete</button></li></ul>
+<p id="status"></p>
+<script>
+document.getElementById('delete-42').addEventListener('click', function () {
+  if (!confirm('Delete invoice 42?')) return;
+  document.getElementById('row-42').remove();
+  document.getElementById('status').textContent = 'invoice deleted';
+});
+</script></body></html>`)
+		}), nil
+	}
+}
+
 // loginHost is a tiny cookie-gated login flow: GET /login serves a form, POST
 // /login sets a session cookie and links to /dashboard, and /dashboard requires
 // that cookie. Lifted from internal/browser's statefulServer.
@@ -1463,6 +1505,47 @@ func cases() []Case {
 			},
 			Scorers: []Scorer{
 				PendingNavigation(2, "https://example.com/dest"),
+			},
+			Floor:    0.9,
+			MustPass: true,
+		},
+		{
+			// A click on a form's submit button submits it, as in a browser; the
+			// submission comes back as pending_navigation. A second identical
+			// submission is reported again: the document never left, so the same
+			// URL is still a navigation away.
+			Name:    "interact-submit-button-navigation",
+			Host:    submitButtonHost(),
+			Browser: []browser.Option{browser.WithJS(2 * time.Second)},
+			Steps: []Step{
+				{Tool: "session", Args: map[string]any{"action": "new", "session": "sb"}},
+				{Tool: "browse", Path: "/", Args: map[string]any{"session": "sb"}},
+				{Tool: "interact", Args: map[string]any{"session": "sb", "selector": "#find"}},
+				{Tool: "interact", Args: map[string]any{"session": "sb", "selector": "#find"}},
+			},
+			Scorers: []Scorer{
+				PendingNavigation(2, "https://example.com/search?q=quince&scope=all"),
+				PendingNavigation(3, "https://example.com/search?q=quince&scope=all"),
+			},
+			Floor:    0.9,
+			MustPass: true,
+		},
+		{
+			// A delete guarded by confirm(): dialog=dismiss answers Cancel, so the
+			// row stays, and the result says what the page asked.
+			Name:    "interact-confirm-dismissed",
+			Host:    confirmDeleteHost(),
+			Browser: []browser.Option{browser.WithJS(2 * time.Second)},
+			Steps: []Step{
+				{Tool: "session", Args: map[string]any{"action": "new", "session": "cd"}},
+				{Tool: "browse", Path: "/", Args: map[string]any{"session": "cd"}},
+				{Tool: "interact", Args: map[string]any{"session": "cd", "selector": "#delete-42", "dialog": "dismiss"}},
+				{Tool: "read", Args: map[string]any{"session": "cd", "use_current": true, "mode": "full"}},
+			},
+			Scorers: []Scorer{
+				InteractDialog(2, "confirm", false),
+				Recall(3, "invoice-sentinel: invoice 42 for the harbour survey"),
+				NotRecall(3, "invoice deleted"),
 			},
 			Floor:    0.9,
 			MustPass: true,

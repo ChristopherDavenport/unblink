@@ -254,7 +254,9 @@ func (b *bridge) defaultButton(form *html.Node) *html.Node {
 
 // implicitSubmit is Enter in a form's text field: a click on the default button
 // when there is one (nothing at all when it is disabled), else a submission
-// with no submitter.
+// with no submitter — but only from a form with at most one field that blocks
+// implicit submission (HTML's rule: Enter in one of several fields of a form
+// with no button is not a request to submit it).
 func (b *bridge) implicitSubmit(form *html.Node) {
 	if btn := b.defaultButton(form); btn != nil {
 		if !controlDisabled(btn) {
@@ -262,5 +264,29 @@ func (b *bridge) implicitSubmit(form *html.Node) {
 		}
 		return
 	}
+	blocking := 0
+	for _, c := range b.formControls(form) {
+		if blocksImplicitSubmission(c) {
+			blocking++
+		}
+	}
+	if blocking > 1 {
+		return
+	}
 	b.submitForm(form, true)
+}
+
+// blocksImplicitSubmission reports whether n is a field that blocks implicit
+// submission: an <input> in a text, search, url, tel, email, password, date,
+// month, week, time, datetime-local or number state. An unknown type is the
+// text state.
+func blocksImplicitSubmission(n *html.Node) bool {
+	if n.Data != "input" {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(getAttr(n, "type"))) {
+	case "hidden", "checkbox", "radio", "file", "submit", "image", "reset", "button", "color", "range":
+		return false
+	}
+	return true
 }

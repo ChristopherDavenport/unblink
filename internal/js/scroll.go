@@ -173,6 +173,7 @@ func (b *bridge) scrollNodeTo(n *html.Node, p scrollPos) {
 		delete(b.elemScroll, n)
 	} else {
 		b.elemScroll[n] = p
+		trimNodeState(b, b.elemScroll, &b.elemScrollBound)
 	}
 	b.queueScrollEvent(n)
 }
@@ -272,6 +273,7 @@ func (b *bridge) scrollStep(n *html.Node) bool {
 		p := b.elemScroll[n]
 		p.y += viewportHeight
 		b.elemScroll[n] = p
+		trimNodeState(b, b.elemScroll, &b.elemScrollBound)
 	}
 	b.dropQueuedScroll(t) // this step reports it now
 	b.fireScroll(t)

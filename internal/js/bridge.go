@@ -238,6 +238,9 @@ type bridge struct {
 	rafFn            goja.Callable
 	ioScrolled       goja.Callable
 
+	// Bounds on the per-node state maps (trimNodeState, nodestate.go).
+	textSelectionsBound, editStartBound, controlDefaultsBound, elemScrollBound, dialogReturnsBound int
+
 	// timerAudit, when the prelude registered it, returns {c, t}: clamped
 	// one-shot timers still scheduled (read on the settle-close tick for
 	// timers_pending) and all live wrapped timers (the provable-idle signal).

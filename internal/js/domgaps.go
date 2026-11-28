@@ -196,6 +196,7 @@ func (b *bridge) installTextSelection() {
 			b.textSelections = make(map[*html.Node]*textSelection)
 		}
 		b.textSelections[n] = &textSelection{start: start, end: end, dir: dir}
+		trimNodeState(b, b.textSelections, &b.textSelectionsBound)
 	}
 	// Selection applies to text-entry input types only; elsewhere the offsets
 	// are null and setSelectionRange throws InvalidStateError.

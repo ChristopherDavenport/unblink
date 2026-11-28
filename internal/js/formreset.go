@@ -41,6 +41,7 @@ func (b *bridge) noteDefault(n *html.Node) {
 		d.checked = hasAttr(n, "checked")
 	}
 	b.controlDefaults[n] = d
+	trimNodeState(b, b.controlDefaults, &b.controlDefaultsBound)
 }
 
 // resetControl puts a native control back to its recorded default and forgets

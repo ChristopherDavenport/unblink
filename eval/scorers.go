@@ -953,6 +953,28 @@ func PendingNavigation(at int, wantURL string) Scorer {
 	}}
 }
 
+// InteractDialog asserts an interact reported exactly one page dialog, of type
+// typ, answered accepted (OK) or not (Cancel).
+func InteractDialog(at int, typ string, accepted bool) Scorer {
+	return Scorer{Name: "interact-dialog", Axis: AxisRender, Fn: func(tr *Transcript) (float64, string) {
+		r, why, ok := resultAt(tr, at)
+		if !ok {
+			return 0, why
+		}
+		var ir browser.InteractResult
+		if err := into(r.sr.Result, &ir); err != nil {
+			return 0, "decode interact: " + err.Error()
+		}
+		if len(ir.Dialogs) != 1 {
+			return 0, fmt.Sprintf("dialogs=%+v, want one %s", ir.Dialogs, typ)
+		}
+		if d := ir.Dialogs[0]; d.Type != typ || d.Accepted != accepted {
+			return 0, fmt.Sprintf("dialog=%+v, want type %s accepted=%v", d, typ, accepted)
+		}
+		return 1, fmt.Sprintf("%s answered accepted=%v", typ, accepted)
+	}}
+}
+
 // --- safe output ---
 
 // FramedUntrusted checks the production untrusted-content framing on a step:

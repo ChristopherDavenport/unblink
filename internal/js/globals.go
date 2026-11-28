@@ -272,15 +272,22 @@ func (b *bridge) historyGo(delta int) {
 }
 
 // navigate handles location.href/assign/replace. A render never performs the real
-// cross-document fetch, but when the target is a different document it records the
-// requested URL in pendingNav so the caller can follow it (surfaced on the render /
-// interact result). A fragment-only change stays on the same document and fires
-// hashchange — the signal hash-based routers listen for.
+// cross-document fetch, but it records the requested URL in pendingNav so the
+// caller can follow it (surfaced on the render / interact result). Only a
+// fragment navigation — the document's own URL with a fragment — stays on the
+// document, and fires hashchange when the fragment changed: the signal
+// hash-based routers listen for. Any other request is a navigation, even to the
+// URL the document already has (that reloads it in a browser).
 func (b *bridge) navigate(raw string) {
 	u := b.resolveNav(raw)
-	if !sameDocument(b.currentURL, u) {
+	if u == nil {
+		return
+	}
+	if !strings.Contains(raw, "#") || !sameDocument(b.currentURL, u) {
+		// location keeps describing the document still loaded, as in a browser
+		// until the new one commits; were it moved to u, the next request for u
+		// would look like a fragment navigation and go unreported.
 		b.pendingNav = u
-		b.updateLocation(u)
 		return
 	}
 	old := b.currentURL

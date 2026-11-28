@@ -310,6 +310,29 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   Secure cookie with that name covers its domain and path, whether it comes
   from `Set-Cookie` or `document.cookie`.
 
+- **A repeated navigation request is reported every time.** A script's
+  `location.href = …` (or a form submission) moved `location` to the target
+  although nothing loaded, so asking for the same URL again looked like a
+  fragment change on the current page and `interact` returned no
+  `pending_navigation`: a second identical search, or a retried submit, went
+  unreported. `location` now keeps describing the loaded document, as in a
+  browser until the new one commits, and only a fragment navigation (the
+  document's own URL with a `#fragment`) stays on the page; even
+  `location.href = location.href` is reported.
+
+- **Enter no longer submits a form of several fields that has no submit
+  button.** HTML submits such a form implicitly only when it has at most one
+  field that blocks implicit submission (a text-like, date/time or number
+  input); `interact` submitted it from any of them.
+
+- **A long session no longer keeps every replaced control alive.** The
+  engine's per-control state (a field's default for form reset, its
+  uncommitted edit, its text selection, a scroll position, a dialog's return
+  value) was held in maps keyed by node until the session's runtime closed, so
+  a page that kept re-rendering its controls grew them without bound. Once a
+  map outgrows its bound, the entries of nodes no longer in the document are
+  dropped.
+
 ## v0.26.0 — 2026-11-28
 
 ### Security
