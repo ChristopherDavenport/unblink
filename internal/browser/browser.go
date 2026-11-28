@@ -950,6 +950,7 @@ func applyRenderDiag(p *page.Page, diag js.RenderResult, url string) {
 			Method: r.Method, URL: r.URL, Status: r.Status, Failed: r.Failed, Err: r.Err, Type: r.Kind,
 		}
 	}
+	p.RenderDiag.Dialogs, p.RenderDiag.DialogsTruncated = pageDialogs(diag.Dialogs), diag.DialogsDropped
 	p.RenderDiag.Console = make([]page.ConsoleMessage, len(diag.Console))
 	for i, m := range diag.Console {
 		p.RenderDiag.Console[i] = page.ConsoleMessage{Level: m.Level, Text: m.Text}
@@ -1036,6 +1037,11 @@ type ReadResult struct {
 	// failed to hydrate is visible here rather than silently thin.
 	Framework string   `json:"framework,omitempty"`
 	JSErrors  []string `json:"js_errors,omitempty"`
+	// Dialogs are the alert/confirm/prompt calls the page made while it loaded,
+	// in order (confirm was accepted, prompt dismissed);
+	// DialogsTruncated counts the calls past the cap.
+	Dialogs          []page.Dialog `json:"dialogs,omitempty"`
+	DialogsTruncated int           `json:"dialogs_truncated,omitempty"`
 
 	// Render saturation: whether the snapshot was taken while the page was still
 	// working. NetPending > 0 means requests were still in flight; RenderBudgetHit
@@ -1243,6 +1249,7 @@ func (b *Browser) Read(ctx context.Context, req Request, mode string, maxTokens 
 		res.PendingNavigation = d.PendingNavigation
 		res.Framework = d.Framework
 		res.JSErrors = capErrors(d.Errors)
+		res.Dialogs, res.DialogsTruncated = d.Dialogs, d.DialogsTruncated
 		res.NetRequests = d.NetRequests
 		res.NetFailed = d.NetFailed
 		res.NetBytes = d.NetBytes
@@ -1383,6 +1390,10 @@ type BrowseResult struct {
 	// rendered (browse/click/submit with render=true) — same contract as read.
 	Framework string   `json:"framework,omitempty"`
 	JSErrors  []string `json:"js_errors,omitempty"`
+	// Dialogs/DialogsTruncated: alert/confirm/prompt calls while the page
+	// loaded — same contract as read.
+	Dialogs          []page.Dialog `json:"dialogs,omitempty"`
+	DialogsTruncated int           `json:"dialogs_truncated,omitempty"`
 	// RenderDiscarded: the JavaScript render lost the server-rendered content, so
 	// this summary describes the server's HTML (ADR 0023) — same contract as read.
 	RenderDiscarded bool `json:"render_discarded,omitempty"`
@@ -1426,9 +1437,26 @@ func summarize(p *page.Page) *BrowseResult {
 	if d := p.RenderDiag; d != nil {
 		res.Framework = d.Framework
 		res.JSErrors = capErrors(d.Errors)
+		res.Dialogs, res.DialogsTruncated = d.Dialogs, d.DialogsTruncated
 		res.RenderDiscarded = d.Discarded
 	}
 	return res
+}
+
+// pageDialogs maps the engine's dialog records onto the page model.
+func pageDialogs(ds []js.Dialog) []page.Dialog {
+	if len(ds) == 0 {
+		return nil
+	}
+	out := make([]page.Dialog, len(ds))
+	for i, d := range ds {
+		out[i] = page.Dialog{Type: d.Type, Message: d.Message, Accepted: d.Accepted, Response: d.Response}
+		if d.Type == "prompt" {
+			def := d.Default
+			out[i].Default = &def
+		}
+	}
+	return out
 }
 
 // maxRegionsOut / maxHeadingsOut bound the structured orientation lists so a
@@ -1898,6 +1926,11 @@ type InteractResult struct {
 	// (the content the agent waited for is likely missing from Summary) or an
 	// actions batch stopped before its last action.
 	WaitMet *bool `json:"wait_met,omitempty"`
+	// Dialogs are the alert/confirm/prompt calls the page made during this call
+	// (and any it made between calls), in order, with how each was answered;
+	// DialogsTruncated counts the calls past the cap.
+	Dialogs          []page.Dialog `json:"dialogs,omitempty"`
+	DialogsTruncated int           `json:"dialogs_truncated,omitempty"`
 	// Actions reports each action of an actions batch that was attempted, in
 	// order; absent for a single action. The batch stops at the first action
 	// that matched nothing or could not run, and after one that requested a
@@ -1935,6 +1968,12 @@ type InteractRequest struct {
 	WaitFor     string
 	WaitText    string
 	WaitTimeout time.Duration
+	// Dialog is how the page's confirm/prompt calls during this call are
+	// answered: "" (confirm returns true, prompt PromptText or else null),
+	// "accept" (a prompt returns PromptText or else its default value) or
+	// "dismiss" (confirm false, prompt null).
+	Dialog     string
+	PromptText *string
 }
 
 // InteractAction is one action. Selector is required except for the keyboard
@@ -2022,6 +2061,7 @@ func (b *Browser) Interact(ctx context.Context, req InteractRequest) (*InteractR
 			return nil, errf(ErrBadInput, "%s", res.ActionErr)
 		}
 		out.Selector, out.Event, out.Matched, out.JSErrors = req.Selector, act.Type, res.Matched, capErrors(res.Errors)
+		out.Dialogs, out.DialogsTruncated = pageDialogs(res.Dialogs), res.DialogsDropped
 		waitMet = res.WaitMet
 	} else {
 		var cond *js.WaitCondition
@@ -2049,6 +2089,7 @@ func (b *Browser) Interact(ctx context.Context, req InteractRequest) (*InteractR
 			out.Selector, out.Event = req.Actions[n-1].Selector, acts[n-1].Type
 		}
 		out.JSErrors = capErrors(res.Errors)
+		out.Dialogs, out.DialogsTruncated = pageDialogs(res.Dialogs), res.DialogsDropped
 		waitMet = res.WaitMet
 	}
 	// A handler may have requested a cross-document navigation (location.href); read
@@ -2168,6 +2209,13 @@ func (b *Browser) refreshFromLive(ctx context.Context, sess *session.Session, lc
 	np.Markdown = ""
 	np.Rendered = true
 	np.RenderDiag = liveRenderDiag(cur.RenderDiag)
+	if d := np.RenderDiag; d != nil && (len(d.Dialogs) > 0 || d.DialogsTruncated > 0) {
+		// The load's dialogs were reported by the read that loaded the page; a
+		// live page's dialogs are reported by the interact that raised them.
+		c := *d
+		c.Dialogs, c.DialogsTruncated = nil, 0
+		np.RenderDiag = &c
+	}
 	if err := dom.Extract(&np); err != nil {
 		return cur, nil
 	}

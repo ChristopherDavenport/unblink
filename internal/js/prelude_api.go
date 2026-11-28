@@ -1475,13 +1475,19 @@ const preludeAPIJS = `
 
   // ---- dialogs / window shell ----
   //
-  // alert is swallowed; confirm auto-accepts (unblink drives read flows, and a
-  // blocked confirm dead-ends them); prompt is dismissed (never fabricate user
-  // input). window.open is popup-blocked semantics: the page keeps running.
+  // alert/confirm/prompt never block: the engine answers each by the current
+  // operation's dialog policy (by default confirm is accepted, since a blocked
+  // confirm dead-ends a flow, and prompt dismissed) and records it
+  // (userprompts.go). window.open is popup-blocked semantics: the page keeps
+  // running.
 
-  window.alert = noop;
-  window.confirm = function () { return true; };
-  window.prompt = function () { return null; };
+  var dialogHook = window.__unblinkDialog || function (t) { return t === 'confirm' ? true : (t === 'prompt' ? null : undefined); };
+  delete window.__unblinkDialog;
+  window.alert = function alert(message) { dialogHook('alert', arguments.length ? String(message) : ''); };
+  window.confirm = function confirm(message) { return dialogHook('confirm', arguments.length ? String(message) : ''); };
+  window.prompt = function prompt(message, defaultValue) {
+    return dialogHook('prompt', message === undefined ? '' : String(message), defaultValue === undefined ? '' : String(defaultValue));
+  };
   window.print = noop;
   window.open = function () { return null; };
   window.stop = noop;

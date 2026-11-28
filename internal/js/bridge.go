@@ -158,6 +158,13 @@ type bridge struct {
 	// only by navigate(), never by SPA pushState/popstate. Loop-goroutine owned.
 	pendingNav *url.URL
 
+	// alert/confirm/prompt (userprompts.go): the calls recorded since they were
+	// last drained, how many were over the cap, and how the current operation
+	// answers them. Loop-goroutine owned.
+	dialogs        []Dialog
+	dialogsDropped int
+	dialogPolicy   DialogPolicy
+
 	// Custom elements + encapsulating Shadow DOM (Phase C / Phase 23). The registry
 	// maps a lowercase tag to its constructor; upgrades reuse the existing node as
 	// `this`. A shadow root has its own detached backing node (a DocumentNode), kept
@@ -484,6 +491,7 @@ func (b *bridge) install() {
 	b.installEventHandlers()
 	b.installReflection()
 	b.installDialog()
+	b.installUserPrompts()
 	b.installNodeFilter()
 	b.installMutationObserver()
 	b.installCustomElements(win)

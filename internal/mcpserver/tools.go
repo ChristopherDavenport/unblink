@@ -133,6 +133,9 @@ func (s *Server) handleRead(ctx context.Context, _ *mcp.CallToolRequest, args re
 	if len(r.JSErrors) > 0 {
 		text += fmt.Sprintf("\n\n---\n_%d uncaught JavaScript error(s) during render — the page may not be fully hydrated (see js_errors in the structured result)._\n", len(r.JSErrors))
 	}
+	if n := len(r.Dialogs) + r.DialogsTruncated; n > 0 {
+		text += fmt.Sprintf("\n\n---\n_The page raised %d alert/confirm/prompt dialog(s) while loading; confirm was answered OK and prompt Cancel (see dialogs in the structured result)._\n", n)
+	}
 	if r.ImageBytes != nil {
 		// Image + include_bytes: return the manifest text and the raw pixels as a
 		// base64 ImageContent block (the SDK encodes Data on the wire).
@@ -530,6 +533,9 @@ type interactArgs struct {
 	WaitFor     string `json:"wait_for,omitempty" jsonschema:"CSS selector to wait for in the live DOM after the action before returning. wait_met in the result reports whether it appeared"`
 	WaitText    string `json:"wait_text,omitempty" jsonschema:"visible-text substring to wait for in the live DOM after the action before returning"`
 	WaitTimeout int    `json:"wait_timeout,omitempty" jsonschema:"seconds to wait for wait_for/wait_text before giving up (default ~5s, capped at 30s)"`
+	// Page dialogs never block; this is how they are answered during the call.
+	Dialog     string  `json:"dialog,omitempty" jsonschema:"how the page's alert/confirm/prompt calls during this call are answered (they never block). Omitted: a confirm returns true — so an 'Are you sure?' guarding a delete goes through — and a prompt returns prompt_text if given, else null. accept: as omitted, but a prompt without prompt_text returns its default value. dismiss: confirm returns false, prompt null. The result's dialogs lists every call as {type, message, default, accepted, response}"`
+	PromptText *string `json:"prompt_text,omitempty" jsonschema:"the text the page's prompt() calls return (answering OK)"`
 }
 
 // interactActionArgs is one entry of interact's actions; each field means what
@@ -550,7 +556,7 @@ func (s *Server) handleInteract(ctx context.Context, _ *mcp.CallToolRequest, arg
 	req := browser.InteractRequest{
 		Session: args.Session, Selector: args.Selector, Event: args.Event, Value: args.Value, Values: args.Values,
 		Key: args.Key, Keys: args.Keys, Modifiers: args.Modifiers, Clear: args.Clear, PressEnter: args.PressEnter,
-		WaitFor: args.WaitFor, WaitText: args.WaitText,
+		WaitFor: args.WaitFor, WaitText: args.WaitText, Dialog: args.Dialog, PromptText: args.PromptText,
 	}
 	for _, a := range args.Actions {
 		req.Actions = append(req.Actions, browser.InteractAction{

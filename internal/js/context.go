@@ -113,6 +113,11 @@ type DispatchResult struct {
 	// ActionErr is why the action could not be performed (no focused element, no
 	// option matching the value); nothing was dispatched. Empty on success.
 	ActionErr string
+	// Dialogs are the alert/confirm/prompt calls the page made since the
+	// previous operation (or since it loaded), capped; DialogsDropped counts
+	// the rest.
+	Dialogs        []Dialog
+	DialogsDropped int
 }
 
 // Context is the concrete LiveContext: a long-lived goja runtime + event loop +
@@ -198,6 +203,9 @@ func (e *Engine) Open(ctx context.Context, doc *html.Node, base *url.URL, env En
 			*env.Diag = b.collectDiagnostics()
 			b.fillCaptureLogs(env.Diag) // best-effort: the request/console log so far
 		}
+		// Dialogs raised while the page loaded belong to the load (Diag), not to
+		// the first operation, which reports only its own.
+		b.drainDialogs()
 		c.bridge = b
 	})
 	if err != nil {
@@ -340,6 +348,7 @@ func (c *Context) Dispatch(ctx context.Context, action Action) (DispatchResult, 
 		// render path gets a new transport per call, so this only matters here).
 		c.bridge.resetTransportBudget()
 		before = len(c.bridge.diagErrors)
+		c.bridge.dialogPolicy = action.Dialogs
 		c.bridge.runActions(acts)
 		matched.Store(acts[0].Matched)
 		e := acts[0].Err
@@ -356,6 +365,7 @@ func (c *Context) Dispatch(ctx context.Context, action Action) (DispatchResult, 
 		if n := len(c.bridge.diagErrors); n > before {
 			res.Errors = append(res.Errors, c.bridge.diagErrors[before:n]...)
 		}
+		res.Dialogs, res.DialogsDropped = c.bridge.endDialogs()
 	})
 	return res, err
 }

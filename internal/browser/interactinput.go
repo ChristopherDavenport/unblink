@@ -16,12 +16,40 @@ const (
 	maxInteractValues    = 256  // entries in values
 	maxInteractTypeChars = 2048 // characters typed by event=type
 	maxInteractActions   = 20   // actions in one batch
+	maxInteractPromptLen = 8192 // bytes in prompt_text
 )
 
 // validateInteract checks an interact request and turns it into the engine's
 // actions: the single action its own fields describe, or its Actions batch.
 // Errors are ErrBadInput naming the field to fix.
 func validateInteract(req InteractRequest) ([]js.Action, error) {
+	var policy js.DialogPolicy
+	switch strings.ToLower(strings.TrimSpace(req.Dialog)) {
+	case "":
+	case "accept":
+		policy.Accept = true
+	case "dismiss":
+		policy.Dismiss = true
+	default:
+		return nil, errf(ErrBadInput, "dialog must be accept or dismiss, got %q", req.Dialog)
+	}
+	if req.PromptText != nil {
+		if policy.Dismiss {
+			return nil, errf(ErrBadInput, "prompt_text answers a prompt with OK; it cannot be used with dialog=dismiss")
+		}
+		if len(*req.PromptText) > maxInteractPromptLen {
+			return nil, errf(ErrBadInput, "prompt_text is %d bytes; at most %d", len(*req.PromptText), maxInteractPromptLen)
+		}
+		policy.PromptText = req.PromptText
+	}
+	acts, err := validateActions(req)
+	for i := range acts {
+		acts[i].Dialogs = policy
+	}
+	return acts, err
+}
+
+func validateActions(req InteractRequest) ([]js.Action, error) {
 	if len(req.Actions) == 0 {
 		a, err := validateAction(req.single())
 		if err != nil {

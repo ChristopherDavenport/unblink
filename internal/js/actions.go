@@ -51,6 +51,10 @@ type Action struct {
 	WaitFor     string
 	WaitText    string
 	WaitTimeout time.Duration
+
+	// Dialogs answers the alert/confirm/prompt calls the page makes from this
+	// action until the operation ends (the zero value accepts).
+	Dialogs DialogPolicy
 }
 
 // targetsFocus reports whether an action type acts on the focused element when

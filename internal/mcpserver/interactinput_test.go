@@ -158,3 +158,41 @@ func TestInteractActionsWiring(t *testing.T) {
 		t.Errorf("mixed: error %q", e)
 	}
 }
+
+// dialog and prompt_text reach the browser; read and interact report the
+// page's dialogs.
+func TestInteractDialogWiring(t *testing.T) {
+	call, u := mcpClient(t, `<html><body><h1>D</h1><h2 id="out">-</h2>
+		<button id="b" onclick="document.getElementById('out').textContent = confirm('sure?') + '/' + prompt('name?', 'def');">go</button>
+		<script>alert('hello');</script></body></html>`)
+	r, e := call("read", map[string]any{"url": u, "session": "s"})
+	if e != "" {
+		t.Fatal(e)
+	}
+	if ds, _ := r["dialogs"].([]any); len(ds) != 1 {
+		t.Errorf("read dialogs = %v", r["dialogs"])
+	}
+	for _, st := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"dialog": "dismiss"}, "false/null"},
+		{map[string]any{"prompt_text": "Zed"}, "true/Zed"},
+		{map[string]any{"dialog": "accept"}, "true/def"},
+	} {
+		st.args["session"], st.args["selector"] = "s", "#b"
+		r, e := call("interact", st.args)
+		if e != "" {
+			t.Fatalf("%v: %s", st.args, e)
+		}
+		if got := summaryHeadings(r); !strings.Contains(got, st.want) {
+			t.Errorf("%v: headings %q, want %q", st.args, got, st.want)
+		}
+		if ds, _ := r["dialogs"].([]any); len(ds) != 2 {
+			t.Errorf("%v: dialogs = %v", st.args, r["dialogs"])
+		}
+	}
+	if _, e := call("interact", map[string]any{"session": "s", "selector": "#b", "dialog": "later"}); !strings.Contains(e, "dialog must be accept or dismiss") {
+		t.Errorf("bad dialog: error %q", e)
+	}
+}

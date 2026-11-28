@@ -31,6 +31,9 @@ type BatchResult struct {
 	Steps   []StepResult
 	WaitMet bool // cond held before the final settle ended (only when every action ran)
 	Errors  []string
+	// Dialogs/DialogsDropped are as on DispatchResult, for the whole batch.
+	Dialogs        []Dialog
+	DialogsDropped int
 }
 
 // DispatchBatch performs actions in order as one operation on the live runtime:
@@ -78,6 +81,7 @@ func (c *Context) DispatchBatch(ctx context.Context, actions []Action, cond *Wai
 				}
 			}()
 			a := &acts[i]
+			b.dialogPolicy = a.Dialogs
 			b.runAction(a)
 			record(StepResult{Matched: a.Matched, Err: a.Err})
 			if !a.Matched || a.Err != "" {
@@ -111,6 +115,7 @@ func (c *Context) DispatchBatch(ctx context.Context, actions []Action, cond *Wai
 		if n := len(c.bridge.diagErrors); n > before {
 			res.Errors = append(res.Errors, c.bridge.diagErrors[before:n]...)
 		}
+		res.Dialogs, res.DialogsDropped = c.bridge.endDialogs()
 	})
 	return res, err
 }

@@ -100,6 +100,17 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   attempted action as `{index, matched, error, navigated}`. Filling a form took
   one round trip per field; passing `actions` with the single-action fields is
   an error.
+- **`interact` reports the page's alert, confirm and prompt dialogs, and can
+  dismiss them.** The dialogs were answered silently (confirm with OK, prompt
+  with Cancel), so an agent could not tell that a click had passed an "Are you
+  sure?" or that a page had asked for input. `interact` now returns `dialogs`,
+  each call in order as `{type, message, default, accepted, response}` (at most
+  20, with `dialogs_truncated` counting the rest), and `read`/`browse` return
+  the ones raised while the page loaded. New `dialog` (`accept` or `dismiss`)
+  and `prompt_text` parameters answer them for one call, batch included:
+  `dismiss` makes confirm return false and prompt null, `prompt_text` is what
+  a prompt returns, and `accept` makes a prompt return its default value.
+  Without them the answers are as before.
 
 ### Changed
 
