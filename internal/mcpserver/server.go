@@ -312,7 +312,8 @@ func (s *Server) registerTools() {
 			"(Control+a); modifiers holds Shift/Control/Alt/Meta. Pass actions to fill and submit a " +
 			"form in one call (each action settles before the next). Pass wait_for/wait_text when the " +
 			"action's result arrives later (a debounced search, a polled status); wait_met says whether " +
-			"it did. Use the controls tool to find selectors. Requires the server started with --js. Drives plain-JS pages and mainstream " +
+			"it did. alert/confirm/prompt never block: confirm is answered OK unless dialog=dismiss, and " +
+			"dialogs lists what the page asked. Use the controls tool to find selectors. Requires the server started with --js. Drives plain-JS pages and mainstream " +
 			"frameworks (React/Vue/Preact/Lit) — handlers attached during hydration fire. Does NOT " +
 			"navigate: a click on a submit button submits its form as a browser does, but the " +
 			"submission (like a script's location change) comes back as pending_navigation instead " +
