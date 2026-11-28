@@ -1156,8 +1156,9 @@ func TestInteractKeydownEnterSearch(t *testing.T) {
 func TestInteractRequiresJS(t *testing.T) {
 	b := newBrowser(t) // JS not enabled
 	_, err := b.Interact(context.Background(), browser.InteractRequest{Session: "s", Selector: "#reveal", Event: "click"})
-	if err == nil || !strings.Contains(err.Error(), "--js") {
-		t.Errorf("expected a requires-JS error, got %v", err)
+	var be *browser.Error
+	if !errors.As(err, &be) || be.Code != browser.ErrJSRequired || !strings.Contains(be.Message, "--disable-js") {
+		t.Errorf("expected a js_required error naming --disable-js, got %v", err)
 	}
 }
 

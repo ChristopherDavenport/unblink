@@ -316,7 +316,7 @@ func (s *Server) registerTools() {
 			"it did. alert/confirm/prompt never block: confirm is answered OK unless dialog=dismiss, and " +
 			"dialogs lists what the page asked. diff lists the controls, links, fields and headings the " +
 			"action added or removed and the states it changed (expanded, checked, value…), so a " +
-			"follow-up controls call is often unnecessary. Use the controls tool to find selectors. Requires the server started with --js. Drives plain-JS pages and mainstream " +
+			"follow-up controls call is often unnecessary. Use the controls tool to find selectors. Unavailable when the server runs with --disable-js. Drives plain-JS pages and mainstream " +
 			"frameworks (React/Vue/Preact/Lit) — handlers attached during hydration fire. Does NOT " +
 			"navigate: a click on a submit button submits its form as a browser does, but the " +
 			"submission (like a script's location change) comes back as pending_navigation instead " +

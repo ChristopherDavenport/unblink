@@ -1083,7 +1083,7 @@ type ReadResult struct {
 // (cached or session) pages are never mutated.
 func (b *Browser) Read(ctx context.Context, req Request, mode string, maxTokens int, cursor string) (*ReadResult, error) {
 	if (req.WaitFor != "" || req.WaitText != "") && b.renderer == nil {
-		return nil, errf(ErrJSRequired, "wait_for/wait_text require JavaScript; start the server with --js")
+		return nil, errf(ErrJSRequired, "wait_for/wait_text require JavaScript, which this server was started without (--disable-js)")
 	}
 	// Reject unknown enum values before fetching anything: a silent fallback to
 	// the default would hand the agent the wrong output with no signal that its
@@ -2077,7 +2077,7 @@ func (r InteractRequest) single() InteractAction {
 func (b *Browser) Interact(ctx context.Context, req InteractRequest) (*InteractResult, error) {
 	sessionID := req.Session
 	if b.liveEngine == nil {
-		return nil, errf(ErrJSRequired, "interact requires JavaScript; start the server with --js")
+		return nil, errf(ErrJSRequired, "interact requires JavaScript, which this server was started without (--disable-js)")
 	}
 	acts, err := validateInteract(req)
 	if err != nil {

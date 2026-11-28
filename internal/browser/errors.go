@@ -20,7 +20,7 @@ const (
 	ErrUnknownSession ErrorCode = "unknown_session"   // id never existed (or was closed)
 	ErrSessionExpired ErrorCode = "session_expired"   // id was evicted; state and credentials are gone
 	ErrNoCurrentPage  ErrorCode = "no_current_page"   // session exists but has never navigated
-	ErrJSRequired     ErrorCode = "js_required"       // needs the server started with --js
+	ErrJSRequired     ErrorCode = "js_required"       // JavaScript is off (--disable-js)
 	ErrNotConfigured  ErrorCode = "not_configured"    // feature needs server-side configuration
 	ErrBlocked        ErrorCode = "blocked"           // SSRF guard denied the target address
 	ErrRobots         ErrorCode = "robots_disallowed" // --respect-robots: the site's robots.txt disallows the URL
