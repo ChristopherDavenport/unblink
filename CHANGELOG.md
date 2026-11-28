@@ -32,6 +32,13 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   stylesheet inserted before them has loaded or failed. `DOMContentLoaded` is
   unchanged. `hackerweb` still scores ~0 under replay: its data comes from a
   Worker whose requests the capture does not record.
+- **The `idb` library's shortcut methods were undefined.** The IndexedDB
+  stand-in kept each object store's and index's methods on the instance, and
+  `IDBObjectStore.prototype` and `IDBIndex.prototype` were empty. `idb`
+  creates `db.get`, `db.count`, `db.put(storeName, …)` and the `…FromIndex`
+  forms only for method names it finds on those prototypes, so each call threw
+  `Value is not an object` (Mastodon's emoji database, after `await
+  db.count(…)`). The methods now live on the prototypes, as in a browser.
 
 ## v0.27.0 — 2026-11-28
 

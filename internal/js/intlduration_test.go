@@ -78,3 +78,50 @@ func TestIndexedDBInterfaceObjects(t *testing.T) {
 		t.Logf("%s", out[i:min(len(out), i+500)])
 	}
 }
+
+// TestIndexedDBPrototypeMethods: the "idb" wrapper library adds
+// db.get/db.count/db.put(storeName, ...) shortcuts only for method names it
+// finds on IDBObjectStore.prototype (IDBIndex.prototype for *FromIndex). The
+// stub kept them on each instance, so every shortcut was undefined and
+// Mastodon's emoji database threw on `await db.count(...)`.
+func TestIndexedDBPrototypeMethods(t *testing.T) {
+	out := renderWith(t, `<html><body><div id="out">x</div><script>
+	  var o = [];
+	  // idb's getMethod, reduced: the shortcut exists only if the prototype has it.
+	  function shortcut(db, prop) {
+	    var fn = prop.replace(/FromIndex$/, ''), useIndex = fn !== prop;
+	    if (!(fn in (useIndex ? IDBIndex : IDBObjectStore).prototype)) return undefined;
+	    return function (storeName) {
+	      var args = Array.prototype.slice.call(arguments, 1);
+	      var target = db.transaction(storeName, 'readwrite').objectStore(storeName);
+	      if (useIndex) target = target.index(args.shift());
+	      return target[fn].apply(target, args);
+	    };
+	  }
+	  o.push('proto=' + ['put', 'add', 'get', 'getAll', 'count', 'delete', 'clear', 'index'].every(function (m) { return typeof IDBObjectStore.prototype[m] === 'function'; }) +
+	    '/' + ['get', 'getAll', 'getAllKeys', 'count'].every(function (m) { return typeof IDBIndex.prototype[m] === 'function'; }));
+	  var req = indexedDB.open('emoji', 1);
+	  req.onupgradeneeded = function () { req.result.createObjectStore('s', { keyPath: 'id' }).createIndex('byName', 'name'); };
+	  req.onsuccess = function () {
+	    var db = req.result, put = shortcut(db, 'put'), count = shortcut(db, 'count'), byIndex = shortcut(db, 'getAllFromIndex');
+	    var st = db.transaction('s').objectStore('s');
+	    o.push('own=' + Object.prototype.hasOwnProperty.call(st, 'put') + ' indexes=' + st.indexNames.length + ' missing=' + typeof shortcut(db, 'nope'));
+	    put('s', { id: 1, name: 'a' }).onsuccess = function () {
+	      put('s', { id: 2, name: 'b' }).onsuccess = function () {
+	        count('s').onsuccess = function (ev) {
+	          o.push('count=' + ev.target.result);
+	          byIndex('s', 'byName').onsuccess = function (ev2) {
+	            o.push('index=' + ev2.target.result.length);
+	            document.getElementById('out').textContent = o.join(' | ');
+	          };
+	        };
+	      };
+	    };
+	  };
+	</script></body></html>`, nil)
+	got := out[strings.Index(out, `<div id="out">`):]
+	got = got[:strings.Index(got, "</div>")]
+	if want := `<div id="out">proto=true/true | own=false indexes=1 missing=undefined | count=2 | index=2`; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

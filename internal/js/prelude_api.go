@@ -3215,35 +3215,39 @@ const preludeAPIJS = `
       return req;
     };
 
+    // The store and index methods live on IDBObjectStore.prototype and
+    // IDBIndex.prototype, reading the record from a hidden field, as a
+    // browser's are. The "idb" wrapper library adds its db.get/db.count/
+    // db.put(storeName, ...) shortcuts only for names it finds there.
+    var idbHide = function (o, k, v) { Object.defineProperty(o, k, { value: v, configurable: true }); return o; };
+    var idbAll = function (rec, field) { var out = []; rec.map.forEach(function (e) { out.push(e[field]); }); return out; };
+    var idbPut = function (value, key) { var rec = this.__rec; return idbSettle(idbMakeReq(this), function () { var k = idbExtractKey(rec, value, key); rec.map.set(idbKey(k), { key: k, value: value }); return k; }); };
+    var idbGet = function (field) { return function (key) { var rec = this.__rec; return idbSettle(idbMakeReq(this.__src || this), function () { var e = rec.map.get(idbKey(key)); return e ? e[field] : undefined; }); }; };
+    var idbGetAll = function (field) { return function () { var rec = this.__rec; return idbSettle(idbMakeReq(this.__src || this), function () { return idbAll(rec, field); }); }; };
+    var idbCount = function () { var rec = this.__rec; return idbSettle(idbMakeReq(this.__src || this), function () { return rec.map.size; }); };
+    // Cursor iteration is not modelled (returns end-of-cursor); getAll covers reads.
+    var idbNoCursor = function () { return idbSettle(idbMakeReq(this.__src || this), function () { return null; }); };
+    var SP = IDBObjectStoreI.prototype, IP = IDBIndexI.prototype;
+    SP.put = idbPut; SP.add = idbPut;
+    SP.get = idbGet('value'); SP.getKey = idbGet('key');
+    SP.getAll = idbGetAll('value'); SP.getAllKeys = idbGetAll('key');
+    SP['delete'] = function (key) { var rec = this.__rec; return idbSettle(idbMakeReq(this), function () { rec.map['delete'](idbKey(key)); return undefined; }); };
+    SP.clear = function () { var rec = this.__rec; return idbSettle(idbMakeReq(this), function () { rec.map.clear(); return undefined; }); };
+    SP.count = idbCount; SP.openCursor = idbNoCursor; SP.openKeyCursor = idbNoCursor;
+    SP.createIndex = function (name) { var rec = this.__rec; rec.indexes[name] = true; this.indexNames = idbStringList(Object.keys(rec.indexes)); return idbMakeIndex(rec, name, this); };
+    SP.deleteIndex = function (name) { var rec = this.__rec; delete rec.indexes[name]; this.indexNames = idbStringList(Object.keys(rec.indexes)); };
+    SP.index = function (name) { return idbMakeIndex(this.__rec, name, this); };
+    IP.get = idbGet('value'); IP.getKey = idbGet('key');
+    IP.getAll = idbGetAll('value'); IP.getAllKeys = idbGetAll('key');
+    IP.count = idbCount; IP.openCursor = idbNoCursor; IP.openKeyCursor = idbNoCursor;
     var idbMakeStore = function (rec) {
-      var store = {
-        name: rec.name, keyPath: rec.keyPath, autoIncrement: rec.autoIncrement, indexNames: idbStringList([]),
-        put: function (value, key) { return idbSettle(idbMakeReq(this), function () { var k = idbExtractKey(rec, value, key); rec.map.set(idbKey(k), { key: k, value: value }); return k; }); },
-        add: function (value, key) { return idbSettle(idbMakeReq(this), function () { var k = idbExtractKey(rec, value, key); rec.map.set(idbKey(k), { key: k, value: value }); return k; }); },
-        get: function (key) { return idbSettle(idbMakeReq(this), function () { var e = rec.map.get(idbKey(key)); return e ? e.value : undefined; }); },
-        getAll: function () { return idbSettle(idbMakeReq(this), function () { var out = []; rec.map.forEach(function (e) { out.push(e.value); }); return out; }); },
-        getAllKeys: function () { return idbSettle(idbMakeReq(this), function () { var out = []; rec.map.forEach(function (e) { out.push(e.key); }); return out; }); },
-        getKey: function (key) { return idbSettle(idbMakeReq(this), function () { var e = rec.map.get(idbKey(key)); return e ? e.key : undefined; }); },
-        'delete': function (key) { return idbSettle(idbMakeReq(this), function () { rec.map['delete'](idbKey(key)); return undefined; }); },
-        clear: function () { return idbSettle(idbMakeReq(this), function () { rec.map.clear(); return undefined; }); },
-        count: function () { return idbSettle(idbMakeReq(this), function () { return rec.map.size; }); },
-        // Cursor iteration is not modelled (returns end-of-cursor); getAll covers reads.
-        openCursor: function () { return idbSettle(idbMakeReq(this), function () { return null; }); },
-        openKeyCursor: function () { return idbSettle(idbMakeReq(this), function () { return null; }); },
-        createIndex: function (name) { rec.indexes[name] = true; store.indexNames = idbStringList(Object.keys(rec.indexes)); return idbMakeIndex(rec, name, store); },
-        deleteIndex: function (name) { delete rec.indexes[name]; store.indexNames = idbStringList(Object.keys(rec.indexes)); },
-        index: function (name) { return idbMakeIndex(rec, name, store); }
-      };
-      return idbAs(store, IDBObjectStoreI);
+      var store = { name: rec.name, keyPath: rec.keyPath, autoIncrement: rec.autoIncrement, indexNames: idbStringList(Object.keys(rec.indexes)) };
+      return idbHide(idbAs(store, IDBObjectStoreI), '__rec', rec);
     };
-    var idbMakeIndex = function (rec, name, store) { return idbAs(idbMakeIndex0(rec, name, store), IDBIndexI); };
-    var idbMakeIndex0 = function (rec, name, store) {
-      return { name: name, objectStore: store, keyPath: null, multiEntry: false, unique: false,
-        get: function (key) { return idbSettle(idbMakeReq(store), function () { var e = rec.map.get(idbKey(key)); return e ? e.value : undefined; }); },
-        getAll: function () { return idbSettle(idbMakeReq(store), function () { var out = []; rec.map.forEach(function (e) { out.push(e.value); }); return out; }); },
-        getAllKeys: function () { return idbSettle(idbMakeReq(store), function () { var out = []; rec.map.forEach(function (e) { out.push(e.key); }); return out; }); },
-        count: function () { return idbSettle(idbMakeReq(store), function () { return rec.map.size; }); },
-        openCursor: function () { return idbSettle(idbMakeReq(store), function () { return null; }); } };
+    var idbMakeIndex = function (rec, name, store) {
+      var index = { name: name, objectStore: store, keyPath: null, multiEntry: false, unique: false };
+      // An index's requests name its store as their source, as before.
+      return idbHide(idbHide(idbAs(index, IDBIndexI), '__rec', rec), '__src', store);
     };
 
     var idbMakeDB = function (name, entry) {
