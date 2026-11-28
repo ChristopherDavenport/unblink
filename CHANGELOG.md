@@ -82,6 +82,19 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   players now add their durations (0.973 → 0.952, still a pass).
   `owid-life-expectancy` needs this and a non-zero element size as well, so
   its score is unchanged (0.252).
+- **Lit's event bindings never fired.** `addEventListener` silently ignored a
+  listener that was an object with `handleEvent` rather than a function. Lit
+  registers every `@event=` binding that way, so all of them were dead on
+  every Lit page. Object listeners now work on elements, the document and the
+  window, with `handleEvent` looked up at each call as the DOM standard
+  requires.
+- **A cloned custom element was not upgraded until it was inserted.**
+  `document.importNode` and `cloneNode` now upgrade defined custom elements in
+  the copy before returning it, as a browser does. A clone of a template's
+  content is still left un-upgraded. Lit sets `.model` on cloned elements
+  before inserting them, and an element that was not yet upgraded lost the
+  value. Together with the listener fix this is `caniuse-grid` 0.739 → 0.959:
+  the usage panel and the numbered notes now render.
 
 ## v0.27.0 — 2026-11-28
 

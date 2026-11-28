@@ -400,7 +400,10 @@ func (b *bridge) installNodeProto() {
 	})
 	b.protoMethod(p, "cloneNode", func(n *html.Node, call goja.FunctionCall) goja.Value {
 		deep := call.Argument(0).ToBoolean()
-		return b.wrap(b.cloneTree(n, deep))
+		if b.inTemplateContent(n) {
+			return b.wrap(b.cloneTree(n, deep)) // inert: no browsing context, no upgrade
+		}
+		return b.wrap(b.cloneUpgraded(n, deep))
 	})
 	b.protoMethod(p, "contains", func(n *html.Node, call goja.FunctionCall) goja.Value {
 		other := b.unwrap(call.Argument(0))

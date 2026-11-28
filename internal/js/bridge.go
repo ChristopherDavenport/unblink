@@ -180,6 +180,7 @@ type bridge struct {
 	shadowRoots          map[*html.Node]*goja.Object // host → ShadowRoot object (whose backing node is a detached DocumentNode)
 	shadowHostOf         map[*html.Node]*html.Node   // shadow-root backing node → host (reverse, for connectivity/retargeting)
 	templateContentCache map[*html.Node]*goja.Object
+	handleEventInvoker   goja.Callable // see objectListener
 	// readyState is document.readyState: "loading" while the parser-inserted
 	// classic scripts run, "interactive" from then until DOMContentLoaded has been
 	// dispatched, "complete" before load. Empty (a bridge that hosts no page
@@ -779,7 +780,7 @@ func (b *bridge) documentObject() *goja.Object {
 		if src == nil {
 			return goja.Null()
 		}
-		return b.wrap(b.cloneTree(src, call.Argument(1).ToBoolean()))
+		return b.wrap(b.cloneUpgraded(src, call.Argument(1).ToBoolean()))
 	})
 	_ = d.Set("adoptNode", func(call goja.FunctionCall) goja.Value { return call.Argument(0) })
 	_ = d.Set("createDocumentFragment", func(goja.FunctionCall) goja.Value {
