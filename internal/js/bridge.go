@@ -597,11 +597,31 @@ func (b *bridge) getterValue(fn func() goja.Value) goja.Value {
 	return b.vm.ToValue(func(goja.FunctionCall) goja.Value { return fn() })
 }
 
+// defineGetter and defineProp define an accessor page code can redefine, as it
+// can a WebIDL attribute in a browser (they live on the interface prototype
+// there, and are configurable). Pages do: dw.com's app runs
+// `document.__defineGetter__("referrer", …)`, and consent managers wrap
+// document.cookie with Object.defineProperty. A non-configurable property
+// threw "Cannot redefine property", which an error boundary turned into an
+// empty page. Redefining one changes what page code reads, never the engine's
+// own state: the cookie jar's rules sit behind the Go setter.
 func (b *bridge) defineGetter(o *goja.Object, name string, get func() goja.Value) {
-	_ = o.DefineAccessorProperty(name, b.getterValue(get), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	_ = o.DefineAccessorProperty(name, b.getterValue(get), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
 func (b *bridge) defineProp(o *goja.Object, name string, get func() goja.Value, set func(goja.Value)) {
+	b.defineAccessor(o, name, get, set, goja.FLAG_TRUE)
+}
+
+// defineUnforgeable is defineProp for a [LegacyUnforgeable] attribute
+// (document.location, location.href), which stays non-configurable: an
+// assignment to it must keep reaching navigate, so a cross-document
+// navigation is always reported.
+func (b *bridge) defineUnforgeable(o *goja.Object, name string, get func() goja.Value, set func(goja.Value)) {
+	b.defineAccessor(o, name, get, set, goja.FLAG_FALSE)
+}
+
+func (b *bridge) defineAccessor(o *goja.Object, name string, get func() goja.Value, set func(goja.Value), configurable goja.Flag) {
 	var setter goja.Value
 	if set != nil {
 		setter = b.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -609,7 +629,7 @@ func (b *bridge) defineProp(o *goja.Object, name string, get func() goja.Value, 
 			return goja.Undefined()
 		})
 	}
-	_ = o.DefineAccessorProperty(name, b.getterValue(get), setter, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	_ = o.DefineAccessorProperty(name, b.getterValue(get), setter, configurable, goja.FLAG_TRUE)
 }
 
 // --- document ---
@@ -674,7 +694,7 @@ func (b *bridge) documentObject() *goja.Object {
 	b.defineGetter(d, "documentURI", docURL)
 	// document.location aliases window.location; assignment navigates, like the
 	// location.href accessor.
-	b.defineProp(d, "location",
+	b.defineUnforgeable(d, "location",
 		func() goja.Value { return b.locationObjValue() },
 		func(v goja.Value) { b.navigate(v.String()) })
 	b.defineGetter(d, "referrer", func() goja.Value { return vm.ToValue("") })

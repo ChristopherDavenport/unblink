@@ -59,6 +59,18 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   Inside an inline element or a heading, list items are now separated like
   any other touching inline pieces, by the same rules. Lists elsewhere are
   unchanged.
+- **Page code could not redefine `document` properties.** In a browser,
+  `document.referrer`, `document.cookie`, `document.title` and the rest are
+  attributes on `Document.prototype`, and a page may shadow them. The engine
+  defined them as non-configurable own properties, so dw.com's
+  `document.__defineGetter__("referrer", …)` threw "Cannot redefine property".
+  React's error boundary then replaced the page with its error message, and
+  the render-collapse guard returned the server HTML (`dw-persian` 0.490 →
+  0.554–0.842 across repeats). They are now configurable. Consent managers
+  that wrap `document.cookie` hit the same error. A redefinition only changes
+  what page code reads: cookie rules are enforced behind the engine's own
+  setter. `document.location` and `location.href` stay non-configurable
+  (`[LegacyUnforgeable]`), so a navigation through them is always reported.
 
 ## v0.27.0 — 2026-11-28
 

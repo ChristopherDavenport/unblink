@@ -114,7 +114,7 @@ func (b *bridge) installGlobals(win *goja.Object) {
 	// href is an accessor (not a data property) so `location.href = "..."` routes
 	// through navigate() and is recorded as a pending cross-document navigation, the
 	// same as assign/replace. The getter mirrors the current location string.
-	b.defineProp(loc, "href",
+	b.defineUnforgeable(loc, "href",
 		func() goja.Value {
 			if b.currentURL == nil {
 				return vm.ToValue("")
