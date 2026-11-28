@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/christopherdavenport/unblink/internal/browser"
+	"github.com/christopherdavenport/unblink/internal/fetch"
 	"github.com/christopherdavenport/unblink/internal/session"
 )
 
@@ -183,7 +186,7 @@ func TestCookies(t *testing.T) {
 	const origin = "https://example.com/"
 
 	// A fresh jar has no cookies for the origin.
-	res, err := b.Cookies("s", "list", origin, nil)
+	res, err := b.Cookies("s", "list", origin, nil, nil)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -194,10 +197,10 @@ func TestCookies(t *testing.T) {
 	// Set two, then list them back.
 	if _, err := b.Cookies("s", "set", origin, []browser.CookieInput{
 		{Name: "sid", Value: "abc"}, {Name: "theme", Value: "dark"},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("set: %v", err)
 	}
-	res, _ = b.Cookies("s", "list", origin, nil)
+	res, _ = b.Cookies("s", "list", origin, nil, nil)
 	got := map[string]string{}
 	for _, c := range res.Cookies {
 		got[c.Name] = c.Value
@@ -207,23 +210,113 @@ func TestCookies(t *testing.T) {
 	}
 
 	// Clear expires them; the jar is then empty for the origin.
-	cr, err := b.Cookies("s", "clear", origin, nil)
+	cr, err := b.Cookies("s", "clear", origin, nil, nil)
 	if err != nil {
 		t.Fatalf("clear: %v", err)
 	}
 	if cr.Cleared != 2 {
 		t.Errorf("cleared = %d, want 2", cr.Cleared)
 	}
-	res, _ = b.Cookies("s", "list", origin, nil)
+	res, _ = b.Cookies("s", "list", origin, nil, nil)
 	if len(res.Cookies) != 0 {
 		t.Errorf("after clear = %+v, want empty", res.Cookies)
 	}
 
 	// An unknown session and a missing scope both error cleanly.
-	if _, err := b.Cookies("nope", "list", origin, nil); err == nil {
+	if _, err := b.Cookies("nope", "list", origin, nil, nil); err == nil {
 		t.Error("expected error for unknown session")
 	}
-	if _, err := b.Cookies("s", "list", "", nil); err == nil {
+	if _, err := b.Cookies("s", "list", "", nil, nil); err == nil {
 		t.Error("expected error when no url and no current page")
+	}
+}
+
+// cookieSite answers every request in-process, so a test can use real hostnames
+// (a domain cookie needs one; an httptest IP host cannot carry Domain=). Each
+// path's Set-Cookie headers are whatever the handler writes.
+type cookieSite func(w http.ResponseWriter, r *http.Request)
+
+func (h cookieSite) RoundTrip(r *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	if r.URL.Path == "/robots.txt" || strings.HasPrefix(r.URL.Path, "/llms") {
+		http.NotFound(rec, r)
+	} else {
+		rec.Header().Set("Content-Type", "text/html; charset=utf-8")
+		h(rec, r)
+		_, _ = rec.WriteString("<html><body><p>cookie page</p></body></html>")
+	}
+	res := rec.Result()
+	res.Request = r
+	return res, nil
+}
+
+// Clearing from a URL removes every cookie that URL sees — including one stored
+// under a narrower Path and a domain cookie set for the parent domain, which are
+// separate jar entries from a Path=/ host cookie of the same name — and leaves
+// cookies it cannot see (another path, the parent's own host-only cookie) alone.
+func TestCookiesClearRemovesEveryVisibleEntry(t *testing.T) {
+	site := cookieSite(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Host {
+		case "example.test":
+			// The parent's own host-only cookie shares a name with one www sets;
+			// www cannot see it, so clearing www must not delete it.
+			w.Header().Add("Set-Cookie", "sid=parent; Path=/")
+		case "www.example.test":
+			w.Header().Add("Set-Cookie", "narrow=1; Path=/app")
+			w.Header().Add("Set-Cookie", "dflt=2") // default path: /app
+			w.Header().Add("Set-Cookie", "wide=3; Path=/; Domain=example.test")
+			w.Header().Add("Set-Cookie", "sid=www; Path=/")
+			w.Header().Add("Set-Cookie", "secret=4; Path=/app; HttpOnly")
+			w.Header().Add("Set-Cookie", "other=5; Path=/other")
+		}
+	})
+	b, err := browser.New(browser.WithFetchOptions(fetch.WithSharedTransport(site)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if _, err := b.NewSession("s", session.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, u := range []string{"https://example.test/", "https://www.example.test/app/page"} {
+		if _, err := b.Read(ctx, browser.Request{SessionID: "s", URL: u}, "full", 0, ""); err != nil {
+			t.Fatalf("read %s: %v", u, err)
+		}
+	}
+
+	const app = "https://www.example.test/app/page"
+	names := func(u string) []string {
+		t.Helper()
+		res, err := b.Cookies("s", "list", u, nil, nil)
+		if err != nil {
+			t.Fatalf("list %s: %v", u, err)
+		}
+		var out []string
+		for _, c := range res.Cookies {
+			out = append(out, c.Name+"="+c.Value)
+		}
+		sort.Strings(out)
+		return out
+	}
+	if got, want := names(app), []string{"dflt=2", "narrow=1", "secret=4", "sid=www", "wide=3"}; !slices.Equal(got, want) {
+		t.Fatalf("before clear = %v, want %v", got, want)
+	}
+
+	cr, err := b.Cookies("s", "clear", app, nil, nil)
+	if err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if cr.Cleared != 5 {
+		t.Errorf("cleared = %d, want 5", cr.Cleared)
+	}
+	if got := names(app); len(got) != 0 {
+		t.Errorf("after clear %s still sees %v", app, got)
+	}
+	if got, want := names("https://www.example.test/other/x"), []string{"other=5"}; !slices.Equal(got, want) {
+		t.Errorf("www /other after clear = %v, want %v (not visible from /app, must survive)", got, want)
+	}
+	if got, want := names("https://example.test/"), []string{"sid=parent"}; !slices.Equal(got, want) {
+		t.Errorf("parent after clear = %v, want %v (its host-only cookie is not visible from www)", got, want)
 	}
 }

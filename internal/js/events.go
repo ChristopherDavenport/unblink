@@ -423,8 +423,9 @@ func (b *bridge) invokePhase(entry pathEntry, ev *domEvent, filter phaseFilter) 
 				continue
 			}
 		}
-		// The in-passive-listener flag covers exactly this callback. callSafe
-		// recovers a throwing listener, so the restore below always runs.
+		// The in-passive-listener flag covers exactly this callback.
+		// callReporting recovers a throwing listener, so the restore below
+		// always runs.
 		prevPassive := ev.passiveActive
 		ev.passiveActive = le.passive
 		if le.handler != nil {
@@ -552,7 +553,8 @@ func (b *bridge) focusNode(n *html.Node) {
 	}
 	prev := b.activeEl
 	if prev != nil {
-		b.activeEl = nil // transitional: activeElement is <body> during blur
+		b.commitChange(prev) // a text field's edit commits as focus leaves it, before blur
+		b.activeEl = nil     // transitional: activeElement is <body> during blur
 		b.dispatchFocusEvent("blur", false, prev, n)
 		b.dispatchFocusEvent("focusout", true, prev, n)
 	}
@@ -567,6 +569,7 @@ func (b *bridge) blurNode(n *html.Node) {
 	if n == nil || n != b.activeEl {
 		return
 	}
+	b.commitChange(n)
 	b.activeEl = nil
 	b.dispatchFocusEvent("blur", false, n, nil)
 	b.dispatchFocusEvent("focusout", true, n, nil)
@@ -584,11 +587,6 @@ func (b *bridge) dispatchUserEvent(arg goja.Value, target goja.Value, run func(*
 		b.throwDOMException("InvalidStateError", "The event has not been initialized.")
 	}
 	return run(b.wrapEvent(o, target))
-}
-
-func (b *bridge) callSafe(fn goja.Callable, this goja.Value, args ...goja.Value) {
-	defer func() { _ = recover() }()
-	_, _ = fn(this, args...)
 }
 
 // docReadyState is the value of document.readyState.

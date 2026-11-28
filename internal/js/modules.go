@@ -124,6 +124,9 @@ func (b *bridge) runModules(modules []*html.Node) {
 			continue
 		}
 		entry := scriptText(m)
+		if entry == "" { // skipped before CSP, as for a classic script (runScripts)
+			continue
+		}
 		// CSP script-src gates inline modules (nonce / hash / 'unsafe-inline').
 		if !b.cspAllowInline(entry, b.nodeNonce(m)) {
 			continue

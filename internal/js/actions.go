@@ -2,6 +2,7 @@ package js
 
 import (
 	"strings"
+	"time"
 
 	"golang.org/x/net/html"
 )
@@ -13,17 +14,64 @@ import (
 // read el.value observe it. Matched is filled by the engine — true when Selector
 // resolved to a node during replay.
 type Action struct {
-	Selector string // CSS selector (cascadia)
-	Type     string // "click" (default), "input", "change", "keydown", "keyup", "keypress", "submit"
-	Value    string // optional; written to an input/textarea before dispatch
-	Key      string // optional key for keydown/keyup/keypress (e.g. "Enter", "ArrowDown", "a"); defaults to Enter
+	// Selector is a CSS selector (cascadia). Empty targets the focused element
+	// (document.activeElement) for the keyboard events and type.
+	Selector string
+	// Type is "click" (default), "dblclick", "contextmenu", "hover", "focus",
+	// "input", "change", "keydown", "keyup", "keypress", "type", "submit",
+	// "scroll" (a scroll step; see scrollStep — an empty Selector scrolls the
+	// viewport), or any other event name (dispatched as a plain Event).
+	Type string
+	// Value is written to the target control before dispatch; for type it is
+	// the text typed one key at a time instead. On a <select> it names an
+	// option by value, else by label/text.
+	Value string
+	// Values names several options of a <select multiple> (by value or text).
+	Values []string
+	// Key is the key for keydown/keyup/keypress (e.g. "Enter", "ArrowDown", "a",
+	// or a chord such as "Control+a"); defaults to Enter.
+	Key string
+	// Keys, for keydown, is a sequence of key presses, each a key or a chord
+	// ("Control+a"); see ParseKeyChord.
+	Keys []string
+	// Modifiers are held for the whole action: they set ctrlKey/shiftKey/
+	// altKey/metaKey on its mouse and keyboard events.
+	Modifiers Modifiers
+	// Clear (type) empties the control first; PressEnter (type) presses Enter
+	// after the text.
+	Clear      bool
+	PressEnter bool
+
+	// Times repeats the action, settling after each repetition the way a batch
+	// settles between actions (<= 1: once). For scroll: so content each step
+	// loads is in place before the next.
+	Times int
+
 	Matched  bool   // engine-filled output: did Selector resolve during replay?
+	Err      string // engine-filled output: why the action could not run (nothing was dispatched)
+	Scrolled int    // engine-filled output: scroll steps that moved (a cancelled wheel blocks one)
 
 	// WaitFor/WaitText, when set, hold the post-dispatch settle open until the
 	// selector resolves and/or the text appears (or the budget elapses), so an agent
-	// can "click, then wait for the result".
-	WaitFor  string
-	WaitText string
+	// can "click, then wait for the result". WaitTimeout overrides the settle
+	// budget for this action (0: the context's default; capped like a render's).
+	WaitFor     string
+	WaitText    string
+	WaitTimeout time.Duration
+
+	// Dialogs answers the alert/confirm/prompt calls the page makes from this
+	// action until the operation ends (the zero value accepts).
+	Dialogs DialogPolicy
+}
+
+// targetsFocus reports whether an action type acts on the focused element when
+// its selector is empty — the keyboard, which a browser routes to focus.
+func targetsFocus(typ string) bool {
+	switch typ {
+	case "keydown", "keyup", "keypress", "type":
+		return true
+	}
+	return false
 }
 
 // eventShape maps an action type to (bubbles, cancelable) per the DOM spec for
@@ -38,12 +86,6 @@ func eventShape(typ string) (bubbles, cancelable bool) {
 	}
 }
 
-// pressSequence is the primary-button gesture a real mouse fires for one click,
-// in browser order. Modern component libraries (react-aria, Radix, …) activate
-// on the pointerdown→pointerup pair, not a bare click, so interact must replay
-// the whole sequence.
-var pressSequence = []string{"pointerdown", "mousedown", "pointerup", "mouseup", "click"}
-
 // runActions replays actions in order, after fireLifecycle. For each it resolves
 // the node, optionally writes a control value, then dispatches — a realistic
 // gesture for click/hover/focus, or a single event otherwise — through the normal
@@ -54,70 +96,100 @@ var pressSequence = []string{"pointerdown", "mousedown", "pointerup", "mouseup",
 // not run actions).
 func (b *bridge) runActions(actions []Action) {
 	for i := range actions {
-		a := &actions[i]
-		typ := a.Type
-		if typ == "" {
-			typ = "click"
-		}
-		n := b.queryPierce(b.doc, a.Selector) // pierce shadow: target controls a component rendered into its shadow root
-		if n == nil {
-			continue // a.Matched stays false
-		}
-		a.Matched = true
-		if a.Value != "" {
-			b.setControlValue(n, a.Value)
-		}
-		switch typ {
-		case "click":
-			b.dispatchPress(n)
-		case "hover":
-			b.dispatchHover(n)
-		case "focus":
-			b.focusNode(n)
-		case "keydown", "keyup", "keypress":
-			b.dispatchKey(n, typ, a.Key)
-		default:
-			bubbles, cancelable := eventShape(typ)
-			b.dispatchOnNode(n, b.newEvent(typ, bubbles, cancelable, b.wrap(n)))
-		}
+		b.runAction(&actions[i])
 	}
 }
 
-// dispatchKey replays a keyboard interaction on n. For event=keydown it fires the
-// full browser sequence — keydown → (for a printable key: append the character to
-// the control's value and fire input) → keypress → keyup — so search-as-you-type,
-// arrow-key menus, and Escape-to-close widgets activate. Enter on a control inside
-// a <form> triggers implicit form submission (unless a handler preventDefault'd the
-// keydown/keypress), matching a real browser. keyup/keypress requested explicitly
-// dispatch just that one event.
-func (b *bridge) dispatchKey(n *html.Node, typ, key string) {
-	info := resolveKey(key)
-	if typ != "keydown" {
-		b.dispatchOnNode(n, b.newKeyEvent(typ, info, true, true, b.wrap(n)))
+// runAction resolves and performs one action, recording Matched and, when the
+// action cannot be performed, Err (before anything is dispatched).
+func (b *bridge) runAction(a *Action) {
+	typ := a.Type
+	if typ == "" {
+		typ = "click"
+	}
+	var n *html.Node
+	if a.Selector == "" && typ == "scroll" {
+		a.Matched = true // the viewport
+		if b.scrollStep(nil) {
+			a.Scrolled++
+		}
 		return
 	}
-
-	downOK := b.dispatchOnNode(n, b.newKeyEvent("keydown", info, true, true, b.wrap(n)))
-	pressOK := true
-	if info.printable && downOK {
-		// A printable keydown that wasn't canceled types the character: append to
-		// the control value and fire a real input event before keypress/keyup.
-		if isTextEntry(n) {
-			b.setControlValue(n, controlText(n)+info.char)
-			b.dispatchOnNode(n, b.newEvent("input", true, false, b.wrap(n)))
+	if a.Selector == "" && targetsFocus(typ) {
+		n = b.activeEl
+		if n == nil || !b.isConnected(n) {
+			a.Err = "no element has focus: pass a selector, or focus one first (event=focus or a click)"
+			return
+		}
+	} else {
+		n = b.queryPierce(b.doc, a.Selector) // pierce shadow: target controls a component rendered into its shadow root
+	}
+	if n == nil {
+		return // a.Matched stays false
+	}
+	a.Matched = true
+	switch typ {
+	case "click", "dblclick", "contextmenu":
+		if disabledControlAt(n) != nil {
+			return // a browser delivers no mouse events or click to a disabled control
 		}
 	}
-	if info.printable || info.key == "Enter" {
-		pressOK = b.dispatchOnNode(n, b.newKeyEvent("keypress", info, true, true, b.wrap(n)))
-	}
-	b.dispatchOnNode(n, b.newKeyEvent("keyup", info, true, true, b.wrap(n)))
-
-	// Implicit form submission: Enter on a control in a form submits it unless a
-	// handler canceled the keydown or keypress.
-	if info.key == "Enter" && downOK && pressOK {
-		if form := b.formOwner(n); form != nil {
-			b.submitForm(form, true)
+	if n.Data == "select" && (a.Value != "" || len(a.Values) > 0) {
+		wanted := a.Values
+		if len(wanted) == 0 {
+			wanted = []string{a.Value}
 		}
+		if err := b.selectOptionsFor(n, wanted); err != nil {
+			a.Err = err.Error()
+			return
+		}
+	} else if len(a.Values) > 0 {
+		a.Err = "values applies to a <select>; the target is <" + n.Data + ">"
+		return
+	} else if a.Value != "" && typ != "type" {
+		delete(b.textSelections, n) // like a script's write: the caret goes to the new end
+		b.setControlValue(n, a.Value)
+	}
+	switch typ {
+	case "scroll":
+		if b.scrollStep(n) {
+			a.Scrolled++
+		}
+	case "click":
+		b.pressGesture(n, 0, 1, a.Modifiers)
+	case "dblclick":
+		b.dispatchDblClick(n, a.Modifiers)
+	case "contextmenu":
+		b.pressGesture(n, 2, 1, a.Modifiers)
+	case "hover":
+		b.dispatchHover(n)
+	case "focus":
+		b.focusNode(n)
+	case "type":
+		b.typeText(n, a.Value, a.Clear, a.PressEnter, a.Modifiers)
+	case "keydown":
+		if len(a.Keys) > 0 {
+			for _, k := range a.Keys {
+				c, err := parseChord(k, true)
+				if err != nil {
+					continue // validated by the caller; never reached for a well-formed list
+				}
+				b.pressChord(n, c, a.Modifiers)
+			}
+			return
+		}
+		c, _ := parseChord(a.Key, false)
+		b.pressChord(n, c, a.Modifiers)
+	case "keyup", "keypress":
+		c, _ := parseChord(a.Key, false)
+		mods := a.Modifiers
+		for _, name := range c.mods {
+			mods.ParseModifier(name)
+		}
+		b.dispatchOnNode(n, b.keyEvent(typ, c.key, n, mods))
+	default:
+		bubbles, cancelable := eventShape(typ)
+		b.dispatchOnNode(n, b.newEvent(typ, bubbles, cancelable, b.wrap(n)))
 	}
 }
 
@@ -155,28 +227,6 @@ func ancestorForm(n *html.Node) *html.Node {
 	return nil
 }
 
-// dispatchPress replays a realistic primary-button press at n: pointerdown →
-// mousedown → focus → pointerup → mouseup → click. The full sequence always
-// fires regardless of preventDefault — browsers still deliver click when
-// pointerdown is canceled, and usePress cancels pointerdown yet expects click.
-func (b *bridge) dispatchPress(n *html.Node) {
-	for _, typ := range pressSequence {
-		if typ == "click" {
-			// The click carries the element's activation behaviour (a checkbox
-			// toggles, a radio button takes its group, a label forwards).
-			b.clickActivate(n, func() bool { return b.dispatchOnNode(n, b.newUIEvent(typ, true, true, b.wrap(n))) })
-			continue
-		}
-		b.dispatchOnNode(n, b.newUIEvent(typ, true, true, b.wrap(n)))
-		if typ == "mousedown" {
-			// Browsers move focus to the nearest focusable ancestor on mousedown.
-			if ft := focusableTarget(n); ft != nil {
-				b.focusNode(ft)
-			}
-		}
-	}
-}
-
 // dispatchHover replays a pointer entering n: pointerover → mouseover →
 // mouseenter → mousemove. mouseenter is the non-bubbling counterpart of
 // mouseover. Drives hover-reveal menus and tooltips.
@@ -194,6 +244,7 @@ func (b *bridge) dispatchHover(n *html.Node) {
 // through afterAttr: a .value= property write must not fire a custom element's
 // attributeChangedCallback the way a real setAttribute would.
 func (b *bridge) setControlValue(n *html.Node, val string) {
+	b.noteDefault(n)
 	if n.Data == "select" {
 		b.selectByValue(n, val) // a select's value is its selected option (selectstate.go)
 		return

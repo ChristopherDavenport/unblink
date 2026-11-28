@@ -97,7 +97,7 @@ func Extract(p *page.Page) error {
 	ix := buildSelIndex(p.Doc) // one document DFS, shared by controls + collections
 
 	m.Links = extractLinks(p.Doc, base)
-	m.Forms = extractForms(p.Doc, base, p.FinalURL, res, minter)
+	m.Forms, m.FormlessFields = extractForms(p.Doc, base, p.FinalURL, res, minter, ix)
 	m.Images = extractImages(p.Doc, base)
 	m.Headings = extractHeadings(p.Doc, minter)
 	m.Controls = extractInteractive(p.Doc, base, res, minter, ix)
@@ -182,9 +182,14 @@ func extractLinks(doc *html.Node, base *url.URL) []page.Link {
 	return out
 }
 
-func extractForms(doc *html.Node, base, pageURL *url.URL, res *idResolver, minter *idMinter) []page.Form {
+// extractForms returns the page's forms with their fields, and the fields no form
+// owns. A formless field cannot be submitted, only filled through interact, so
+// hidden inputs (nothing to fill) and button-type inputs (in controls already) are
+// left out of that list, as is anything inside a <template> (inert, not on the page).
+func extractForms(doc *html.Node, base, pageURL *url.URL, res *idResolver, minter *idMinter, ix *selIndex) ([]page.Form, []page.Field) {
 	var out []page.Form
-	fields := formFields(doc, res)
+	owned, unowned := formFields(doc, res)
+	fx := fieldExtractor{doc: doc, res: res, minter: minter, ix: ix}
 	for _, f := range selForm.MatchAll(doc) {
 		action := resolveURL(base, attr(f, "action"))
 		if action == "" && pageURL != nil {
@@ -201,39 +206,49 @@ func extractForms(doc *html.Node, base, pageURL *url.URL, res *idResolver, minte
 			Method:  method,
 			Enctype: strings.ToLower(strings.TrimSpace(attr(f, "enctype"))),
 		}
-		for _, fld := range fields(f) {
-			if isCustomField(fld) {
-				form.Fields = append(form.Fields, extractCustomFields(fld, res, minter)...)
-				continue
-			}
-			form.Fields = append(form.Fields, extractField(fld, res, minter))
+		for _, fld := range owned[f] {
+			form.Fields = append(form.Fields, fx.fields(fld)...)
 		}
 		out = append(out, form)
 	}
-	return out
+	var formless []page.Field
+	for _, fld := range unowned {
+		if fld.Data == "input" {
+			switch strings.ToLower(attr(fld, "type")) {
+			case "hidden", "submit", "reset", "button", "image":
+				continue
+			}
+		}
+		if inTemplate(fld) {
+			continue
+		}
+		formless = append(formless, fx.fields(fld)...)
+	}
+	return out, formless
 }
 
-// formFields returns the lookup from a form to its fields in tree order. A field
-// belongs to its form owner: the form its form="id" attribute names (the first
-// element with that id, if it is a form — otherwise it has no owner), else its
-// nearest ancestor form. The JS engine's form.elements applies the same rule.
+// formFields maps each form to its fields in tree order and lists the fields with
+// no form owner. A field belongs to its form owner: the form its form="id"
+// attribute names (the first element with that id, if it is a form — otherwise it
+// has no owner), else its nearest ancestor form. The JS engine's form.elements
+// applies the same rule.
 //
 // A form-associated custom element the engine stamped with page.FormOwnerAttr is the
 // exception: its owner is the form carrying that page.FormKeyAttr (none when empty).
 // The engine resolved it on the real trees; in the flattened tree extraction reads, a
 // control from a shadow root sits under forms — and beside ids — it never belonged to.
-func formFields(doc *html.Node, res *idResolver) func(form *html.Node) []*html.Node {
-	if selFormRef.MatchFirst(doc) == nil {
-		// No field names its form: every form owns exactly its descendants.
-		return selField.MatchAll
-	}
-	keyed := map[string]*html.Node{}
-	for _, f := range selForm.MatchAll(doc) {
-		if key := attr(f, page.FormKeyAttr); key != "" && keyed[key] == nil {
-			keyed[key] = f
+func formFields(doc *html.Node, res *idResolver) (map[*html.Node][]*html.Node, []*html.Node) {
+	var keyed map[string]*html.Node
+	if selFormRef.MatchFirst(doc) != nil { // some field names its form owner
+		keyed = map[string]*html.Node{}
+		for _, f := range selForm.MatchAll(doc) {
+			if key := attr(f, page.FormKeyAttr); key != "" && keyed[key] == nil {
+				keyed[key] = f
+			}
 		}
 	}
 	owned := map[*html.Node][]*html.Node{}
+	var unowned []*html.Node
 	for _, fld := range selField.MatchAll(doc) {
 		var owner *html.Node
 		if key, ok := lookupAttr(fld, page.FormOwnerAttr); ok && isCustomField(fld) {
@@ -251,9 +266,53 @@ func formFields(doc *html.Node, res *idResolver) func(form *html.Node) []*html.N
 		}
 		if owner != nil {
 			owned[owner] = append(owned[owner], fld)
+		} else {
+			unowned = append(unowned, fld)
 		}
 	}
-	return func(form *html.Node) []*html.Node { return owned[form] }
+	return owned, unowned
+}
+
+// inTemplate reports whether n sits in a <template>'s contents.
+func inTemplate(n *html.Node) bool {
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Type == html.ElementNode && p.Data == "template" {
+			return true
+		}
+	}
+	return false
+}
+
+// fieldExtractor holds what turning a field element into page.Fields needs.
+type fieldExtractor struct {
+	doc    *html.Node
+	res    *idResolver
+	minter *idMinter
+	ix     *selIndex
+}
+
+// fields returns n's fields: one for a native control, one per submitted entry for
+// a form-associated custom element. Each gets its label and a selector, except a
+// hidden input, which an agent has no reason to address.
+func (fx fieldExtractor) fields(n *html.Node) []page.Field {
+	var out []page.Field
+	if isCustomField(n) {
+		out = extractCustomFields(n, fx.res, fx.minter)
+	} else {
+		out = []page.Field{extractField(n, fx.res, fx.minter)}
+	}
+	if n.Data == "input" && strings.EqualFold(attr(n, "type"), "hidden") {
+		return out
+	}
+	label := fieldLabel(n, fx.res)
+	if label == "" && isCustomField(n) {
+		label = accessibleName(n, fx.res)
+	}
+	sel := selectorFor(fx.ix, fx.doc, n)
+	for i := range out {
+		out[i].Label, out[i].Selector = label, sel
+	}
+	return out
 }
 
 func extractField(n *html.Node, res *idResolver, minter *idMinter) page.Field {

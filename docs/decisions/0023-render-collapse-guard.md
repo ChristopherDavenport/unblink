@@ -234,3 +234,58 @@ No measurable difference. The walk itself (`BenchmarkMeasureDocument`, a
 - The measure lives in `internal/dom` (`MeasureDocument`, sharing its walk with
   the `MeasureContent` used by article reduction) and stays out of
   `internal/js`: the guard needs nothing from the engine.
+
+## Amendment (2026-11-28): an absolute ceiling on what a collapse leaves
+
+The rule above says it "deliberately has no absolute cap on `after`". The
+corpus has since grown to 113 pages and produced a false trip that a cap would
+have prevented, so the rule now has three conditions:
+
+1. `before >= 1000` bytes (unchanged);
+2. `after < 0.10 * before` (unchanged);
+3. `after < 512` bytes (`collapseMaxAfter`).
+
+**The false trip.** githubstatus.com serves 15,448 bytes of content text, most
+of it the incident history, and its own jQuery replaces that with the current
+status summary: 941 bytes, 6.1% of the server's text. That is the page a
+browser shows, and the guard threw it away: recall 0.361 against 0.990 with the
+render kept. Nothing about it is an error shell; it is a page whose scripts
+legitimately keep less than a tenth.
+
+**The evidence for 512.** One corpus run, recording `before`/`after` for every
+render (113 renders, 87 of them at or above the 1000-byte floor):
+
+| page | `before` | `after` | ratio |
+|---|---|---|---|
+| `spectrum-wc-button` | 46,589 | 96 | 0.002 |
+| `dw-persian` | 16,052 | 57 | 0.004 |
+| `githubstatus` | 15,448 | 941 | 0.061 |
+| `d3-what` (next lowest) | 24,814 | 5,793 | 0.233 |
+
+The two real collapses left 57 and 96 bytes; `nextjs-learn`, the collapse this
+ADR was measured on, left 58 (it no longer collapses on the current build:
+3,495 → 3,501). The hand-written crash page in the tests leaves under 100.
+Every other guarded render kept more than 1,000 bytes. 512 sits about five
+times above the largest collapse and less than a factor of two below
+githubstatus.
+
+**The margin is thin, and on the wrong side.** The gap between the largest real
+collapse and the smallest legitimate shortening is one order of magnitude on
+three data points, and 512 is closer to the legitimate one. A legitimate page
+that keeps a few hundred bytes of a large server document (a status page in a
+quieter week, a dashboard collapsing to one figure) is still discarded. A
+collapse into a wordier shell, such as a consent wall with a paragraph of legal
+text or an error page with a stack trace, is now kept where it used to be
+discarded; that is the status quo before this ADR, and it is still reported in
+`js_errors`. The Docusaurus crash that motivated the guard left 143 tokens of
+output in total, layout included; its content-region share is not recorded, so
+whether it stays under 512 is likely, not measured. If more real collapses
+come in above 512, or legitimate renders below it, the number has to move with
+them; the corpus run that recorded the table above is the way to check.
+
+The virtualised-table example above is unaffected: a list that renders nothing
+leaves next to no text and is still discarded.
+
+Corpus, `CORPUS_REPEAT=3`, worst run scored: `githubstatus` 0.361 → 0.990;
+`dw-persian` and `spectrum-wc-button` are still discarded (0.490 and 0.899,
+equal to their static scores); `nextjs-learn` 0.855 unchanged.

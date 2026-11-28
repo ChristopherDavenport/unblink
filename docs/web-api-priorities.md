@@ -167,8 +167,15 @@ Regression nets for the shipped items: `internal/js/webapi_tier2_test.go` and th
   `navigate` event whose `intercept({handler})` runs the router's view update. Same-document
   only; never a real load (consistent with `pushState` not firing `popstate`).
 - ✅ **`cookieStore`** (over `document.cookie`), **`reportError`** (→ `console.error` diagnostics),
-  **`TextEncoderStream`/`TextDecoderStream`** (Phase 25). *`CompressionStream`/`DecompressionStream`
-  deferred* — real gzip/deflate needs a Go-side codec and rarely gates textual content.
+  **`TextEncoderStream`/`TextDecoderStream`** (Phase 25).
+- ✅ **`CompressionStream`/`DecompressionStream`** — deferred until a page needed one;
+  angular.dev's bundle does (`DecompressionStream is not defined` was its last script error).
+  `gzip`/`deflate`/`deflate-raw` as TransformStreams over the stdlib codecs
+  (`internal/js/compression.go`), decompressing chunk by chunk (each stream's decoder runs as a
+  coroutine between chunks). Decompressed output is charged to the `--js-max-bytes` budget
+  ([ADR 0009](decisions/0009-resource-based-js-budgets.md)) and one stream stops at 64 MiB, so
+  a decompression bomb errors with a `TypeError` instead of filling the heap. Built on first use
+  (a lazy prelude section).
 
 ## Tier 3 — niche crash-avoidance stubs (✅ shipped Phase 26)
 
@@ -288,7 +295,7 @@ is silently dropped.
 | DOM core, Traversal & Selection, HTML elements, Web Components | **Tier 0** (mostly shipped); `disconnectedCallback` + `ElementInternals` **shipped Phase 25** (`adoptedCallback` deferred); small traversal gaps **shipped Phase 24** |
 | Events & event handling | **Tier 0** (full model, composed path); `DragEvent`/`DataTransfer` → **Tier 3** |
 | Fetch, XHR, Beacon | **Tier 0** |
-| Streams, Compression | **Tier 0** (Streams, Phase 24); `Compression`/`DecompressionStream` **deferred** (needs Go codec) |
+| Streams, Compression | **Tier 0** (Streams, Phase 24); `Compression`/`DecompressionStream` ✅ (Go codec, byte-budgeted) |
 | Encoding (`TextEncoder`/`Decoder`) | **Tier 0**; `TextEncoder`/`DecoderStream` **shipped Phase 25** |
 | URL / URLSearchParams / URLPattern | **Tier 0** (WHATWG parser **shipped v0.23.0**); `URLPattern` **Tier 2** |
 | Web Storage | **Tier 0**; `cookieStore` **shipped Phase 25** |

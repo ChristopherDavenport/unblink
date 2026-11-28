@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Field Inventory</title></head>
+<body>
+<header>
+  <label for="q">Search the site</label>
+  <input id="q" type="search" name="q" placeholder="Search…">
+</header>
+<main>
+  <h1>Sign in</h1>
+  <!-- A script-driven login: no <form>, the button's click handler posts it. -->
+  <div class="login">
+    <label>Email <input type="email" id="email" name="email" required></label>
+    <label for="pw">Password</label><input id="pw" type="password">
+    <input type="checkbox" id="remember" aria-label="Remember me" checked>
+    <span id="lang-l">Language</span>
+    <select id="lang" aria-labelledby="lang-l"><option>English</option><option selected>Deutsch</option></select>
+    <textarea class="notes" placeholder="Notes"></textarea>
+    <input type="text" title="Nickname" name="nick">
+    <input type="hidden" name="csrf" value="tok">
+    <input type="submit" value="Go">
+    <input type="button" value="Cancel">
+    <input type="image" src="/go.png" alt="Go">
+    <button id="signin">Sign in</button>
+  </div>
+
+  <form id="sub" action="/subscribe">
+    <label>Topic <select name="topic"><option>news</option><option>sport</option></select></label>
+    <input type="hidden" name="token" value="x">
+    <label for="mail2">Your email</label>
+    <input type="email" name="mail" id="mail2">
+  </form>
+  <input name="outside" form="sub" aria-label="Owned through form=">
+  <input name="dangling" form="nope" placeholder="Dangling form reference">
+
+  <template><input name="inert" id="inert"></template>
+
+  <label for="other">Labels other <input id="wrapped" name="wrapped"></label>
+  <input id="other" name="other">
+  <label>Pair <input name="first-in-label"><input name="second-in-label"></label>
+</main>
+</body>
+</html>

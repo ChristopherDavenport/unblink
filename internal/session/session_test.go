@@ -22,6 +22,12 @@ type fakeLive struct{ closed bool }
 func (f *fakeLive) Dispatch(context.Context, js.Action) (js.DispatchResult, error) {
 	return js.DispatchResult{}, nil
 }
+func (f *fakeLive) DispatchBatch(context.Context, []js.Action, *js.WaitCondition, time.Duration) (js.BatchResult, error) {
+	return js.BatchResult{}, nil
+}
+func (f *fakeLive) Wait(context.Context, js.WaitCondition, time.Duration) (bool, error) {
+	return false, nil
+}
 func (f *fakeLive) Snapshot(context.Context) ([]byte, uint64, error)  { return nil, 0, nil }
 func (f *fakeLive) DOMVersion(context.Context) (uint64, error)        { return 0, nil }
 func (f *fakeLive) PendingNavigation(context.Context) (string, error) { return "", nil }

@@ -64,6 +64,10 @@ type RenderResult struct {
 	RequestsTruncated bool
 	Console           []ConsoleMsg
 	ConsoleTruncated  bool
+	// Dialogs are the page's alert/confirm/prompt calls, in order, capped at
+	// maxDialogs; DialogsDropped counts the calls past the cap.
+	Dialogs        []Dialog
+	DialogsDropped int
 
 	// Timing: where the render's wall clock went, filled by the engine after the
 	// settle. SetupDur covers loop acquisition + bridge install + prelude; ExecDur
@@ -102,9 +106,11 @@ func (b *bridge) collectDiagnostics() RenderResult {
 		errs = append(errs, "unhandled rejection: "+rejectionText(p))
 	}
 	return RenderResult{
-		Framework: b.detectFramework(),
-		Errors:    errs,
-		Upgrades:  len(b.upgraded),
+		Framework:      b.detectFramework(),
+		Errors:         errs,
+		Upgrades:       len(b.upgraded),
+		Dialogs:        append([]Dialog(nil), b.dialogs...),
+		DialogsDropped: b.dialogsDropped,
 	}
 }
 

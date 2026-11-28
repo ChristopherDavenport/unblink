@@ -59,3 +59,29 @@ plumbed as `js.WithMemoryLimit` → `browser.WithJSMemoryLimit`.
 - **Revisit if upstream goja grows per-runtime `MemUsage`**: that would allow
   attributing and interrupting only the offending runtime. Until then, the
   process-level guard is the correct bound. See [[unblink-security-hardening]].
+
+## Amendment (2026-11-28): confirm the reading after a collection
+
+The gauge the guard samples, `/memory/classes/heap/objects:bytes`, counts every
+object the collector has not swept yet, garbage included. With the passive
+backstop at 2× the interrupt limit, the collector is under no pressure to run
+before the heap reaches the guard's threshold, so a long-lived server routinely
+carries garbage past it. A corpus comparison that kept one process across many
+pages showed it: renders of `material-angular` and `owid-life-expectancy` were
+interrupted with "JS memory limit exceeded" while the gauge read 750–900 MiB
+under the default 1 GiB limit, pages that render in a fresh process with no
+memory error at all.
+
+When a sample crosses the threshold, the guard now forces a collection
+(`runtime.GC`, which returns once the heap is swept), samples again, and
+interrupts only if the heap is still over. A collection is forced at most once
+per sample interval across the whole process, however many engines (each with
+its own guard) share the heap; a guard that finds one in progress waits for it
+and reads the swept heap. Renders never force one themselves; only the guard's
+watchdog goroutine does.
+
+What this costs: a heap that really is over the threshold (an allocation bomb)
+pays one forced collection per 250 ms sample until the interrupt unwinds it, and
+the interrupt arrives after that collection instead of before it. A heap full of
+garbage pays one collection the runtime would soon have run anyway. Nothing
+changes below the threshold.

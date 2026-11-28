@@ -145,3 +145,24 @@ func TestRenderWaitTimeoutExtendsBudget(t *testing.T) {
 		t.Errorf("should have waited past the default budget for late content, took %v", elapsed)
 	}
 }
+
+// wait_text matches rendered text only: the script that will insert the text,
+// a hidden element and a display:none one all carry it from the start, and none
+// of them may satisfy the gate before the text is on the page.
+func TestRenderWaitTextIgnoresUnrenderedText(t *testing.T) {
+	env := js.Env{Wait: &js.WaitCondition{Text: "ARRIVED"}, Timeout: 2 * time.Second}
+	out, diag, elapsed := renderWaitDiag(t, `<html><body><div id="app"></div>
+		<p hidden>ARRIVED</p><p style="display: none">ARRIVED</p><template>ARRIVED</template>
+		<script>var n = 0, id = setInterval(function () {
+			if (++n === 4) { clearInterval(id); document.getElementById('app').textContent = 'ARRIVED'; }
+		}, 100);</script></body></html>`, env, 150*time.Millisecond)
+	if !diag.WaitMet {
+		t.Fatalf("want WaitMet once the text is rendered, got %+v", diag)
+	}
+	if !strings.Contains(out, `<div id="app">ARRIVED</div>`) {
+		t.Errorf("wait ended before the text was rendered:\n%s", out)
+	}
+	if elapsed < 350*time.Millisecond {
+		t.Errorf("gate met by unrendered text after %v", elapsed)
+	}
+}

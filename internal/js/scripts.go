@@ -320,6 +320,12 @@ func (b *bridge) runScripts(scripts []*html.Node) {
 			}
 		} else {
 			src = scriptText(s)
+			// An empty inline script is skipped before CSP looks at it, as the HTML
+			// "prepare the script element" steps do: it is not a violation. One of
+			// whitespace is not empty and is still checked, as in Chromium.
+			if src == "" {
+				continue
+			}
 			// CSP script-src gates inline scripts (nonce / hash of the source text /
 			// 'unsafe-inline'). Hash is over the original text, before compileAndRun's
 			// stripSourceMappingURL.

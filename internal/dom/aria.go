@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/andybalholm/cascadia"
 	"golang.org/x/net/html"
 
 	"github.com/christopherdavenport/unblink/internal/page"
@@ -53,6 +54,31 @@ type idResolver struct {
 	doc   *html.Node
 	built bool
 	idx   map[string]*html.Node
+
+	labelsBuilt bool
+	labels      map[*html.Node][]*html.Node // control -> the <label for> elements naming it
+}
+
+var selLabelFor = cascadia.MustCompile("label[for]")
+
+// labelsFor returns the <label for> elements whose labeled control is n, in tree
+// order. for= names the first element with that id, as getElementById does.
+func (r *idResolver) labelsFor(n *html.Node) []*html.Node {
+	if r == nil {
+		return nil
+	}
+	if !r.labelsBuilt {
+		r.labelsBuilt = true
+		for _, l := range selLabelFor.MatchAll(r.doc) {
+			if t := r.get(attr(l, "for")); t != nil {
+				if r.labels == nil {
+					r.labels = map[*html.Node][]*html.Node{}
+				}
+				r.labels[t] = append(r.labels[t], l)
+			}
+		}
+	}
+	return r.labels[n]
 }
 
 func newIDResolver(doc *html.Node) *idResolver { return &idResolver{doc: doc} }
@@ -165,6 +191,106 @@ func labelledbyText(n *html.Node, res *idResolver) string {
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+// fieldLabel is a form field's accessible name in HTML-AAM's order for text
+// inputs, selects and textareas: aria-labelledby, aria-label, its <label>
+// elements, title, then placeholder. Unlike accessibleName it never falls back to
+// the field's value or content — what a user typed (or a select's option text) is
+// not the field's name.
+func fieldLabel(n *html.Node, res *idResolver) string {
+	if name := labelledbyText(n, res); name != "" {
+		return name
+	}
+	if l := strings.TrimSpace(ariaAttr(n, "aria-label")); l != "" {
+		return l
+	}
+	var parts []string
+	for _, l := range res.labelsFor(n) {
+		if t := fieldLabelText(l); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	if w := wrappingLabel(n); w != nil {
+		if t := fieldLabelText(w); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	if len(parts) > 0 {
+		return strings.Join(parts, " ")
+	}
+	if t := strings.TrimSpace(attr(n, "title")); t != "" {
+		return t
+	}
+	return strings.TrimSpace(attr(n, "placeholder"))
+}
+
+// wrappingLabel returns the ancestor <label> whose labeled control is n: the
+// nearest label ancestor, when it has no for attribute (then it labels its for
+// target instead) and n is its first labelable descendant.
+func wrappingLabel(n *html.Node) *html.Node {
+	var l *html.Node
+	for p := n.Parent; p != nil && l == nil; p = p.Parent {
+		if p.Type == html.ElementNode && p.Data == "label" {
+			l = p
+		}
+	}
+	if l == nil || hasAttr(l, "for") {
+		return nil
+	}
+	var first *html.Node
+	var walk func(*html.Node)
+	walk = func(c *html.Node) {
+		for ; c != nil && first == nil; c = c.NextSibling {
+			if c.Type == html.ElementNode && isLabelable(c) {
+				first = c
+				return
+			}
+			walk(c.FirstChild)
+		}
+	}
+	walk(l.FirstChild)
+	if first != n {
+		return nil
+	}
+	return l
+}
+
+// isLabelable is HTML's labelable element category, with a form-associated custom
+// element recognized by the value the engine reflects onto it.
+func isLabelable(n *html.Node) bool {
+	switch n.Data {
+	case "button", "meter", "output", "progress", "select", "textarea":
+		return true
+	case "input":
+		return !strings.EqualFold(attr(n, "type"), "hidden")
+	}
+	return isCustomField(n)
+}
+
+// fieldLabelText is a label's text without the content of controls inside it (a
+// select's options, a textarea's text), which is their value, not the label.
+func fieldLabelText(l *html.Node) string {
+	var sb strings.Builder
+	var walk func(*html.Node)
+	walk = func(nd *html.Node) {
+		switch nd.Type {
+		case html.TextNode:
+			sb.WriteString(nd.Data)
+			sb.WriteByte(' ')
+			return
+		case html.ElementNode:
+			switch nd.Data {
+			case "select", "textarea", "script", "style", "template":
+				return
+			}
+		}
+		for c := nd.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(l)
+	return strings.Join(strings.Fields(sb.String()), " ")
 }
 
 // ancestorLabelText returns the text of the nearest ancestor <label> (implicit

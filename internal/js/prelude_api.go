@@ -290,8 +290,7 @@ const preludeAPIJS = `
   window.innerWidth = VP_W; window.innerHeight = VP_H;
   window.outerWidth = VP_W; window.outerHeight = VP_H;
   window.devicePixelRatio = VP_DPPX;
-  window.scrollX = 0; window.scrollY = 0;
-  window.pageXOffset = 0; window.pageYOffset = 0;
+  // scrollX/scrollY/pageXOffset/pageYOffset are the viewport's scroll position (scroll.go).
   window.screen = {
     width: VP_W, height: VP_H, availWidth: VP_W, availHeight: VP_H,
     colorDepth: 24, pixelDepth: 24,
@@ -931,7 +930,16 @@ const preludeAPIJS = `
     var TS = function (transformer) {
       transformer = transformer || {};
       var rc; // the readable side's controller: every output goes through it
-      var readable = new window.ReadableStream({ start: function (c) { rc = c; } });
+      // transformer.cancel runs when the readable side is cancelled or the
+      // writable side aborted, so a transformer holding a resource (a codec) can
+      // release it.
+      var cancelled = false;
+      var cancel = function (reason) {
+        if (cancelled || typeof transformer.cancel !== 'function') return undefined;
+        cancelled = true;
+        return transformer.cancel(reason);
+      };
+      var readable = new window.ReadableStream({ start: function (c) { rc = c; }, cancel: cancel });
       var writable;
       var controller = {
         enqueue: function (c) { rc.enqueue(c); },
@@ -958,7 +966,7 @@ const preludeAPIJS = `
           catch (e) { rc.error(e); throw e; }
           return Promise.resolve(r).then(function () { try { rc.close(); } catch (e) {} }, function (e) { rc.error(e); throw e; });
         },
-        abort: function (e) { rc.error(e); }
+        abort: function (e) { rc.error(e); return cancel(e); }
       });
       this.readable = readable;
       this.writable = writable;
@@ -1466,13 +1474,19 @@ const preludeAPIJS = `
 
   // ---- dialogs / window shell ----
   //
-  // alert is swallowed; confirm auto-accepts (unblink drives read flows, and a
-  // blocked confirm dead-ends them); prompt is dismissed (never fabricate user
-  // input). window.open is popup-blocked semantics: the page keeps running.
+  // alert/confirm/prompt never block: the engine answers each by the current
+  // operation's dialog policy (by default confirm is accepted, since a blocked
+  // confirm dead-ends a flow, and prompt dismissed) and records it
+  // (userprompts.go). window.open is popup-blocked semantics: the page keeps
+  // running.
 
-  window.alert = noop;
-  window.confirm = function () { return true; };
-  window.prompt = function () { return null; };
+  var dialogHook = window.__unblinkDialog || function (t) { return t === 'confirm' ? true : (t === 'prompt' ? null : undefined); };
+  delete window.__unblinkDialog;
+  window.alert = function alert(message) { dialogHook('alert', arguments.length ? String(message) : ''); };
+  window.confirm = function confirm(message) { return dialogHook('confirm', arguments.length ? String(message) : ''); };
+  window.prompt = function prompt(message, defaultValue) {
+    return dialogHook('prompt', message === undefined ? '' : String(message), defaultValue === undefined ? '' : String(defaultValue));
+  };
   window.print = noop;
   window.open = function () { return null; };
   window.stop = noop;
@@ -1656,13 +1670,11 @@ const preludeAPIJS = `
     var a = this.__l.slice();
     for (var i = 0; i < a.length; i++) { try { a[i].call(this, ev); } catch (e) {} }
   };
-  // One async flush drains the queue in order — per-message timers are not
-  // ordering-safe (goja's same-deadline timers may fire out of scheduling
-  // order), a single FIFO drain is. It delivers only the messages that were
-  // queued when the task began: a message posted from inside a handler belongs
-  // to a later task. Draining those too turned a scheduler's "post a message to
-  // myself to yield" into one unbroken synchronous run, and an endless
-  // ping-pong into a loop only the render watchdog could stop.
+  // One async flush drains the queue in order. It delivers only the messages
+  // that were queued when the task began: a message posted from inside a
+  // handler belongs to a later task. Draining those too turned a scheduler's
+  // "post a message to myself to yield" into one unbroken synchronous run, and
+  // an endless ping-pong into a loop only the render watchdog could stop.
   MessagePort.prototype.__flush = function () {
     var self = this;
     if (!self.__started || self.__flushing) return;
@@ -2108,11 +2120,30 @@ const preludeAPIJS = `
   }
   window.CSSStyleSheet.prototype.addRule = function () { return -1; };
   window.CSSStyleSheet.prototype.removeRule = noop;
-  // Lit feature-detects adoptedStyleSheets on Document.prototype (and ShadowRoot
-  // wrappers accept expandos already). Sheets assigned here are simply never
-  // rendered — there is no CSS cascade.
-  if (window.Document && window.Document.prototype && !('adoptedStyleSheets' in window.Document.prototype)) {
-    window.Document.prototype.adoptedStyleSheets = [];
+  // adoptedStyleSheets on documents and shadow roots: a store, never cascaded.
+  // Lit feature-detects it on Document.prototype, and components read it on
+  // their shadow root before assigning (lit.dev's playground editor:
+  // root.adoptedStyleSheets = [...styles, ...root.adoptedStyleSheets], which
+  // threw on undefined and left the editor unrendered). Each document and
+  // root has its own list, created on first read; assigning copies the
+  // sequence, as the standard's observable array does.
+  if (typeof WeakMap === 'function') {
+    var adopted = new WeakMap(), arrayFrom = Array.from;
+    var adoptedDesc = {
+      get: function () {
+        var a = adopted.get(this);
+        if (!a) { a = []; adopted.set(this, a); }
+        return a;
+      },
+      set: function (v) {
+        if (v === null || typeof v !== 'object') throw new TypeError("Failed to set the 'adoptedStyleSheets' property: The provided value cannot be converted to a sequence.");
+        adopted.set(this, arrayFrom(v));
+      },
+      enumerable: true, configurable: true
+    };
+    [window.Document, window.ShadowRoot].forEach(function (C) {
+      if (C && C.prototype && !('adoptedStyleSheets' in C.prototype)) Object.defineProperty(C.prototype, 'adoptedStyleSheets', adoptedDesc);
+    });
   }
   if (typeof document !== 'undefined' && document.styleSheets === undefined) {
     // An empty StyleSheetList: no CSSOM is built, so there are no sheets — but the
@@ -2660,10 +2691,6 @@ const preludeAPIJS = `
   }
 
   // ---- TextEncoderStream / TextDecoderStream (over the Streams + utf8 helpers) ----
-  //
-  // CompressionStream/DecompressionStream are intentionally NOT provided: real
-  // gzip/deflate needs a Go-side codec and rarely gates textual content — add it
-  // only if a target page demonstrably needs it (see docs/web-api-priorities.md).
   if (typeof window.TextEncoderStream === 'undefined') {
     window.TextEncoderStream = function () {
       var ts = new window.TransformStream({ transform: function (chunk, c) { c.enqueue(utf8Encode(String(chunk))); } });
@@ -2681,6 +2708,49 @@ const preludeAPIJS = `
       } });
       this.readable = ts.readable; this.writable = ts.writable;
     };
+  }
+
+  // ---- CompressionStream / DecompressionStream (Go codec, compression.go) ----
+  //
+  // A TransformStream per stream over a Go gzip/zlib/flate codec, fed one chunk
+  // at a time. Decompressed output is charged to the render's download budget,
+  // so a small compressed chunk cannot expand without bound. The native is
+  // captured here and removed from the page world; the classes are built on
+  // first use, as few pages need them (angular.dev's bundle is one).
+  var codecNative = typeof __unblinkCodec === 'function' ? __unblinkCodec : null;
+  try { delete window.__unblinkCodec; } catch (e) {}
+  if (codecNative && typeof window.CompressionStream === 'undefined') {
+    lazyGlobals(window, ['CompressionStream', 'DecompressionStream'], function () {
+      var formats = { 'gzip': true, 'deflate': true, 'deflate-raw': true };
+      var codecStream = function (self, mode, name, format) {
+        format = String(format);
+        if (formats[format] !== true) throw new TypeError("Failed to construct '" + name + "': Unsupported compression format: '" + format + "'");
+        var codec = codecNative(mode, format);
+        var emit = function (bufs, c) { for (var i = 0; i < bufs.length; i++) c.enqueue(new Uint8Array(bufs[i])); };
+        var ts = new window.TransformStream({
+          transform: function (chunk, c) {
+            var u;
+            if (chunk instanceof ArrayBuffer) u = new Uint8Array(chunk);
+            else if (ArrayBuffer.isView(chunk)) u = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+            else throw new TypeError("Failed to execute 'transform' on '" + name + "': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'");
+            emit(codec.push(u.buffer, u.byteOffset, u.byteLength), c);
+          },
+          flush: function (c) { emit(codec.finish(), c); },
+          cancel: function () { codec.close(); }
+        });
+        self.readable = ts.readable; self.writable = ts.writable;
+      };
+      var CS = function CompressionStream(format) {
+        if (!(this instanceof CS)) throw new TypeError("Failed to construct 'CompressionStream': Please use the 'new' operator");
+        codecStream(this, 'compress', 'CompressionStream', format);
+      };
+      var DS = function DecompressionStream(format) {
+        if (!(this instanceof DS)) throw new TypeError("Failed to construct 'DecompressionStream': Please use the 'new' operator");
+        codecStream(this, 'decompress', 'DecompressionStream', format);
+      };
+      window.CompressionStream = CS;
+      window.DecompressionStream = DS;
+    });
   }
 
   // ---- Navigation API (partial; same-document routing) ----
@@ -3190,8 +3260,13 @@ const preludeAPIJS = `
         },
         deleteObjectStore: function (storeName) { delete entry.stores[storeName]; db.objectStoreNames = idbStringList(Object.keys(entry.stores)); },
         transaction: function (names, mode) {
+          // The scope's names, deduplicated and sorted, as a DOMStringList. Dexie
+          // reads it to map each table to its store.
+          var scope = (typeof names === 'string' ? [names] : Array.prototype.slice.call(names || [])).map(String)
+            .filter(function (n, i, a) { return a.indexOf(n) === i; }).sort();
           var tx = {
             db: db, mode: mode || 'readonly', error: null, oncomplete: null, onerror: null, onabort: null, __l: {},
+            objectStoreNames: idbStringList(scope),
             addEventListener: function (t, f) { (this.__l[t] = this.__l[t] || []).push(f); }, removeEventListener: noop, dispatchEvent: function () { return true; },
             objectStore: function (storeName) { var rec = entry.stores[storeName]; if (!rec) throw new Error('NotFoundError: object store ' + storeName + ' not found'); return idbMakeStore(rec); },
             abort: noop, commit: noop
@@ -3222,6 +3297,8 @@ const preludeAPIJS = `
           if (upgrade && (typeof req.onupgradeneeded === 'function' || (req.__l.upgradeneeded && req.__l.upgradeneeded.length))) {
             var vtx = {
               db: db, mode: 'versionchange', error: null, oncomplete: null, onerror: null, onabort: null, __l: {},
+              // An upgrade's scope is every store, including those it creates.
+              get objectStoreNames() { return idbStringList(Object.keys(entry.stores).sort()); },
               addEventListener: function (t, f) { (this.__l[t] = this.__l[t] || []).push(f); }, removeEventListener: noop, dispatchEvent: function () { return true; },
               objectStore: function (sn) { var rec = entry.stores[sn]; if (!rec) throw new Error('NotFoundError: ' + sn); return idbMakeStore(rec); },
               abort: noop

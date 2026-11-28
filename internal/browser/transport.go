@@ -196,10 +196,12 @@ func ssrfControl(allowPrivate bool) func(network, address string, c syscall.RawC
 // reads and writes the same cookies the page's HTTP requests use.
 type cookieAdapter struct{ jar http.CookieJar }
 
-// httpOnlyChecker is satisfied by the fetch package's tracking jar; it lets the
-// adapter hide HttpOnly cookies from document.cookie without importing fetch.
-type httpOnlyChecker interface {
-	IsHTTPOnly(host, name string) bool
+// scriptJar is satisfied by the fetch package's tracking jar, which knows each
+// entry's HttpOnly flag; it lets the adapter apply the non-HTTP API rules without
+// importing fetch.
+type scriptJar interface {
+	ScriptCookies(u *url.URL) []*http.Cookie
+	SetCookiesFromScript(u *url.URL, cookies []*http.Cookie)
 }
 
 func (c cookieAdapter) Cookies(pageURL string) string {
@@ -210,16 +212,16 @@ func (c cookieAdapter) Cookies(pageURL string) string {
 	if err != nil {
 		return ""
 	}
-	cs := c.jar.Cookies(u)
-	ho, _ := c.jar.(httpOnlyChecker)
-	host := u.Hostname()
+	// HttpOnly cookies are hidden from page JS, as a real browser does — otherwise
+	// an HttpOnly session token is readable via document.cookie and exfiltratable.
+	var cs []*http.Cookie
+	if sj, ok := c.jar.(scriptJar); ok {
+		cs = sj.ScriptCookies(u)
+	} else {
+		cs = c.jar.Cookies(u)
+	}
 	parts := make([]string, 0, len(cs))
 	for _, ck := range cs {
-		// Hide HttpOnly cookies from page JS, as a real browser does — otherwise an
-		// HttpOnly session token is readable via document.cookie and exfiltratable.
-		if ho != nil && ho.IsHTTPOnly(host, ck.Name) {
-			continue
-		}
 		parts = append(parts, ck.Name+"="+ck.Value)
 	}
 	return strings.Join(parts, "; ")
@@ -234,10 +236,13 @@ func (c cookieAdapter) SetCookie(pageURL, cookie string) {
 		return
 	}
 	ck, err := http.ParseSetCookie(cookie)
-	if err != nil || ck == nil {
+	if err != nil || ck == nil || ck.HttpOnly {
+		return // a browser ignores a document.cookie write that asks for HttpOnly
+	}
+	if sj, ok := c.jar.(scriptJar); ok {
+		sj.SetCookiesFromScript(u, []*http.Cookie{ck})
 		return
 	}
-	ck.HttpOnly = false // document.cookie writes cannot create HttpOnly cookies
 	c.jar.SetCookies(u, []*http.Cookie{ck})
 }
 

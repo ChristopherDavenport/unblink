@@ -1,6 +1,10 @@
 package js
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
 
 // keyInfo is the identity of a keyboard key across the four fields handlers
 // read: the printable/named `key`, the physical `code`, the legacy numeric
@@ -55,20 +59,36 @@ func resolveKey(k string) keyInfo {
 	if k == "" {
 		k = "Enter"
 	}
-	if len(k) == 1 {
-		return charKey(k)
-	}
-	if nk, ok := namedKeys[strings.ToLower(k)]; ok {
-		return keyInfo{key: named(k), code: nk.code, keyCode: nk.keyCode}
-	}
-	// " " arrives as the literal space when a caller passes "Space"/"Spacebar".
-	switch strings.ToLower(k) {
-	case "space", "spacebar":
-		return keyInfo{key: " ", code: "Space", keyCode: 32, printable: true, char: " "}
+	if info, ok := lookupKey(k); ok {
+		return info
 	}
 	// Unknown multi-char key: treat as a named key with no legacy code so a
 	// keydown at least fires with the given key string.
 	return keyInfo{key: k}
+}
+
+// lookupKey resolves a known key name or a single character, reporting false
+// for anything else.
+func lookupKey(k string) (keyInfo, bool) {
+	if utf8.RuneCountInString(k) == 1 {
+		return charKey(k), true
+	}
+	if nk, ok := namedKeys[strings.ToLower(k)]; ok {
+		return keyInfo{key: named(k), code: nk.code, keyCode: nk.keyCode}, true
+	}
+	// " " arrives as the literal space when a caller passes "Space"/"Spacebar".
+	switch strings.ToLower(k) {
+	case "space", "spacebar":
+		return keyInfo{key: " ", code: "Space", keyCode: 32, printable: true, char: " "}, true
+	}
+	// Function keys F1–F12: key and code are both "F<n>", keyCode 111+n.
+	if len(k) >= 2 && (k[0] == 'f' || k[0] == 'F') {
+		if n, err := strconv.Atoi(k[1:]); err == nil && n >= 1 && n <= 12 {
+			f := "F" + strconv.Itoa(n)
+			return keyInfo{key: f, code: f, keyCode: 111 + n}, true
+		}
+	}
+	return keyInfo{}, false
 }
 
 // named returns the canonical KeyboardEvent.key for a named key: browsers use

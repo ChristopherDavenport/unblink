@@ -473,6 +473,7 @@ func (b *bridge) installInnerHTML(p *goja.Object) {
 				// has been handed out; parse as the template's own children would
 				// be, then move the result there.
 				setInnerHTML(n, v.String())
+				b.markScriptsStarted(n)
 				for holder.FirstChild != nil {
 					holder.RemoveChild(holder.FirstChild)
 				}
@@ -487,6 +488,7 @@ func (b *bridge) installInnerHTML(p *goja.Object) {
 			}
 			setInnerHTML(n, v.String())
 			b.sealTemplates(n)
+			b.markScriptsStarted(n)
 			// Parsed-in custom elements upgrade like inserted ones — when the
 			// markup lands in a connected tree (a shadow root's included); a
 			// detached parent's or a <template>'s stays inert until inserted.
@@ -526,7 +528,9 @@ func (b *bridge) installElementProto() {
 		func(n *html.Node, v goja.Value) { b.setAttrMut(n, "class", v.String()) })
 
 	b.installInnerHTML(p)
-	b.protoGetter(p, "outerHTML", func(n *html.Node) goja.Value { return vm.ToValue(b.outerHTMLOf(n)) })
+	b.protoProp(p, "outerHTML",
+		func(n *html.Node) goja.Value { return vm.ToValue(b.outerHTMLOf(n)) },
+		func(n *html.Node, v goja.Value) { b.setOuterHTML(n, nullToEmptyString(v)) })
 
 	b.protoGetter(p, "children", func(n *html.Node) goja.Value { return b.htmlCollection(childElements(n)) })
 	b.protoGetter(p, "firstElementChild", func(n *html.Node) goja.Value {
@@ -647,8 +651,8 @@ func (b *bridge) installElementProto() {
 
 	// Pointer-capture no-op stubs. There is no layout engine, but press-based
 	// widgets (react-aria's usePress) call setPointerCapture(e.pointerId) inside
-	// their pointerdown handler — without these the call throws and callSafe
-	// silently swallows it, aborting press setup.
+	// their pointerdown handler — without these the call throws, aborting
+	// press setup.
 	b.protoMethod(p, "setPointerCapture", func(n *html.Node, _ goja.FunctionCall) goja.Value { return goja.Undefined() })
 	b.protoMethod(p, "releasePointerCapture", func(n *html.Node, _ goja.FunctionCall) goja.Value { return goja.Undefined() })
 	b.protoMethod(p, "hasPointerCapture", func(n *html.Node, _ goja.FunctionCall) goja.Value { return b.vm.ToValue(false) })
@@ -708,8 +712,8 @@ func (b *bridge) installHTMLElementProto() {
 		b.submitForm(n, false)
 		return goja.Undefined()
 	})
-	b.protoMethod(p, "requestSubmit", func(n *html.Node, _ goja.FunctionCall) goja.Value {
-		b.submitForm(n, true)
+	b.protoMethod(p, "requestSubmit", func(n *html.Node, call goja.FunctionCall) goja.Value {
+		b.submitFormBy(n, b.requestSubmitter(n, call.Argument(0)), true)
 		return goja.Undefined()
 	})
 	b.protoMethod(p, "reset", func(n *html.Node, _ goja.FunctionCall) goja.Value {
@@ -725,19 +729,13 @@ func (b *bridge) installHTMLElementProto() {
 			}
 			return vm.ToValue(getAttr(n, "value"))
 		},
-		func(n *html.Node, v goja.Value) { b.setControlValue(n, v.String()) })
+		func(n *html.Node, v goja.Value) {
+			delete(b.textSelections, n) // a script's value write puts the caret at the new end
+			b.setControlValue(n, v.String())
+		})
 	b.protoProp(p, "checked",
 		func(n *html.Node) goja.Value { return vm.ToValue(hasAttr(n, "checked")) },
-		func(n *html.Node, v goja.Value) {
-			if v.ToBoolean() {
-				b.setAttrMut(n, "checked", "")
-			} else {
-				if hasAttr(n, "checked") {
-					removeAttr(n, "checked")
-					b.onMutate(mutationRecord{typ: "attributes", target: n, attr: "checked"})
-				}
-			}
-		})
+		func(n *html.Node, v goja.Value) { b.setChecked(n, v.ToBoolean()) })
 
 	b.protoGetter(p, "dataset", func(n *html.Node) goja.Value { return b.datasetFor(n) })
 	b.protoGetter(p, "style", func(n *html.Node) goja.Value { return b.styleFor(n) })
@@ -861,10 +859,11 @@ func (b *bridge) installGeometry() {
 		}
 		return vm.NewArray()
 	})
-	// Scrolling is a no-op: there is nothing to scroll (scrollTop stays 0).
-	for _, name := range []string{"scrollIntoView", "scrollIntoViewIfNeeded", "scrollTo", "scroll", "scrollBy"} {
+	// Bringing an element into view needs its position, which there is none of.
+	for _, name := range []string{"scrollIntoView", "scrollIntoViewIfNeeded"} {
 		b.protoMethod(el, name, func(_ *html.Node, _ goja.FunctionCall) goja.Value { return goja.Undefined() })
 	}
+	b.installElementScroll(el, he)
 
 	for name, dim := range map[string]int{
 		"offsetWidth": viewportWidth, "offsetHeight": viewportHeight,
@@ -879,12 +878,6 @@ func (b *bridge) installGeometry() {
 			}
 			return vm.ToValue(0)
 		})
-	}
-	// scrollTop/scrollLeft are writable in a browser; the value is clamped to the
-	// scrollable range, which with no layout is always [0, 0]. A getter-only
-	// accessor would make `el.scrollTop = 0` throw in strict-mode code.
-	for _, name := range []string{"scrollTop", "scrollLeft"} {
-		b.protoProp(he, name, func(*html.Node) goja.Value { return vm.ToValue(0) }, func(*html.Node, goja.Value) {})
 	}
 	b.protoGetter(he, "offsetParent", func(_ *html.Node) goja.Value { return goja.Null() })
 }

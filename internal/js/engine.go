@@ -490,7 +490,9 @@ func (e *Engine) Render(ctx context.Context, doc *html.Node, base *url.URL, env 
 			// errors: an exception thrown from a timer, a late chunk or an async
 			// callback happens after the script pass that first filled Diag.
 			b.fillCaptureLogs(env.Diag)
-			env.Diag.Errors = b.collectDiagnostics().Errors
+			final := b.collectDiagnostics()
+			env.Diag.Errors = final.Errors
+			env.Diag.Dialogs, env.Diag.DialogsDropped = final.Dialogs, final.DialogsDropped
 		}
 	}
 	return rerr

@@ -261,7 +261,10 @@ func (s *Server) registerTools() {
 
 	addTool(s, "forms", &mcp.Tool{
 		Annotations: readOnlyAnn,
-		Description: "List the page's forms and their fields (name, type, required, options).",
+		Description: "List the page's forms and their fields (name, label, type, required, options, " +
+			"and a selector the interact tool takes), plus formless_fields: inputs no form owns, such as " +
+			"a script-driven login or search box. Fill a formless field with interact (selector + value); " +
+			"submit_form only submits real forms.",
 	}, s.handleForms)
 
 	addTool(s, "find", &mcp.Tool{
@@ -290,8 +293,10 @@ func (s *Server) registerTools() {
 		Annotations: readOnlyAnn,
 		Description: "List the page's non-link interactive controls (buttons, role=button, " +
 			"onclick/tabindex elements, submit/reset inputs, tabs, summaries), each with a stable " +
-			"CSS selector — the selectors the interact tool takes. Use render=true to see controls " +
-			"a page reveals only after its JavaScript runs.",
+			"CSS selector — the selectors the interact tool takes. Narrow the list with text (a " +
+			"substring of the control's name), role or kind to find one control, such as the " +
+			"Sign in button. Use render=true to see controls a page reveals only after its " +
+			"JavaScript runs.",
 	}, s.handleControls)
 
 	addTool(s, "interact", &mcp.Tool{
@@ -301,12 +306,22 @@ func (s *Server) registerTools() {
 			"DOM, then return the updated page. event defaults to \"click\", which emulates a full " +
 			"primary-button press (pointerdown→mousedown→focus→pointerup→mouseup→click) so " +
 			"press/pointer-based widgets (react-aria/Radix tabs, toggles, menus) activate; also " +
-			"hover (reveal hover menus/tooltips), focus (focus-triggered dropdowns), input, change, " +
-			"keydown, submit. Pass value to set a form control first. Use the controls tool to find " +
-			"selectors. Requires the server started with --js. Drives plain-JS pages and mainstream " +
+			"hover (reveal hover menus/tooltips), focus (focus-triggered dropdowns), dblclick, contextmenu, " +
+			"input, change, keydown, submit. Pass value to set a form control first; event=type types it " +
+			"key by key like a user (per-key input for autocompletes); keys sends a key sequence or chords " +
+			"(Control+a); modifiers holds Shift/Control/Alt/Meta. Pass actions to fill and submit a " +
+			"form in one call (each action settles before the next). event=scroll (times up to 20) scrolls " +
+			"the page or a container a viewport at a time so infinite-scroll lists load more. Pass wait_for/wait_text when the " +
+			"action's result arrives later (a debounced search, a polled status); wait_met says whether " +
+			"it did. alert/confirm/prompt never block: confirm is answered OK unless dialog=dismiss, and " +
+			"dialogs lists what the page asked. diff lists the controls, links, fields and headings the " +
+			"action added or removed and the states it changed (expanded, checked, value…), so a " +
+			"follow-up controls call is often unnecessary. Use the controls tool to find selectors. Unavailable when the server runs with --disable-js. Drives plain-JS pages and mainstream " +
 			"frameworks (React/Vue/Preact/Lit) — handlers attached during hydration fire. Does NOT " +
-			"navigate — clicking a link or submit button fires the event but will not load a new page; " +
-			"use click or submit_form to navigate.",
+			"navigate: a click on a submit button submits its form as a browser does, but the " +
+			"submission (like a script's location change) comes back as pending_navigation instead " +
+			"of loading a new page, and a link click only fires the event; use click or submit_form " +
+			"to navigate.",
 	}, s.handleInteract)
 
 	addTool(s, "data", &mcp.Tool{
@@ -335,7 +350,9 @@ func (s *Server) registerTools() {
 			"resource type (html, js, xhr, css, fonts, images, media, websocket, other). The escape hatch " +
 			"for data-driven pages: render once, see the JSON/API endpoint the page fetched, then read " +
 			"that endpoint directly instead of scraping the hydrated DOM — pass types=[\"xhr\"] to cut the " +
-			"script/module noise and show just the data calls. The most recent 4096 requests are kept. " +
+			"script/module noise and show just the data calls; url_contains, status_min/status_max and " +
+			"failed_only narrow it further (status_min=400 for HTTP errors). The most recent 4096 requests " +
+			"are kept and one call returns at most 500. " +
 			"Requires JavaScript (not exposed under --disable-js); asset-cache hits are not listed.",
 	}, s.handleRequests)
 
@@ -393,8 +410,12 @@ func (s *Server) registerTools() {
 	addTool(s, "cookies", &mcp.Tool{
 		Annotations: localAnn,
 		Description: "Inspect or change a session's cookies, scoped to an origin (the given url, else " +
-			"the session's current page). action=list (default) returns the jar's cookies for that " +
-			"origin as name/value; set adds/updates the cookies you pass; clear expires them. Requires " +
+			"the session's current page). action=list (default) returns the cookies a request to that " +
+			"URL carries, HttpOnly ones included, with their attributes; set adds/updates the cookies you " +
+			"pass, with optional domain, path, expires/max_age, secure, http_only and same_site, checked " +
+			"as a browser would (a domain must cover the URL's host and not be a public suffix; secure needs " +
+			"https); clear deletes every cookie that URL would send (or only names), on any path or parent " +
+			"domain, and reports how many were removed. Requires " +
 			"a session. Cookies are per-origin — pass url to target one explicitly.",
 	}, s.handleCookies)
 }

@@ -65,7 +65,7 @@ func (b *bridge) shadowText(root *html.Node) string {
 	walk = func(n *html.Node) {
 		if sr, ok := b.shadowRoots[n]; ok {
 			if srn := b.objNode[sr]; srn != nil {
-				out = append(out, textContent(srn)...)
+				out = append(out, renderedText(srn)...)
 				walk(srn) // nested shadow hosts inside this shadow subtree
 			}
 		}

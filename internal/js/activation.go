@@ -10,7 +10,11 @@ import (
 // steps). A click on a checkbox or radio button changes its checkedness before
 // the event is dispatched, so a listener reading `el.checked` sees the new
 // state; a canceled click puts it back; an uncanceled one is followed by
-// `input` and `change`. A click on a <label> is forwarded to its control. Both
+// `input` and `change`. An uncanceled click on a submit button submits its
+// form (with the button as submitter), on a reset button resets it, on a
+// details' <summary> toggles the details, and on a <label> is forwarded to its
+// control. The behaviour belongs to the nearest such element on the click's
+// path, so a click on an icon inside a submit button submits. Both
 // element.click() and the interact tool's click go through clickActivate.
 
 // clickActivate runs dispatch — which must dispatch the click on n and report
@@ -29,9 +33,131 @@ func (b *bridge) clickActivate(n *html.Node, dispatch func() bool) {
 		}
 		return
 	}
-	if ok {
-		b.activateLabel(n)
+	if !ok {
+		return
 	}
+	t := activationTarget(n)
+	if t == nil {
+		return
+	}
+	switch t.Data {
+	case "label":
+		b.activateLabel(n)
+	case "summary":
+		b.toggleDetails(t.Parent)
+	case "button", "input":
+		if controlDisabled(t) {
+			return
+		}
+		form := b.formOwner(t)
+		if form == nil {
+			return
+		}
+		switch buttonKind(t) {
+		case "submit":
+			b.submitFormBy(form, t, true)
+		case "reset":
+			b.resetForm(form)
+		}
+	}
+}
+
+// activationTarget is the element whose activation behaviour a click at n
+// runs: the nearest inclusive ancestor that is a submit/reset button, a
+// details' summary, or a label. Another interactive element on the way (a
+// link, a field, a plain button) takes the click itself, so it stops the
+// search.
+func activationTarget(n *html.Node) *html.Node {
+	for p := n; p != nil; p = p.Parent {
+		if p.Type != html.ElementNode || p.Namespace != "" {
+			continue
+		}
+		switch p.Data {
+		case "label":
+			return p
+		case "summary":
+			if isDetailsSummary(p) {
+				return p
+			}
+		case "button", "input":
+			switch buttonKind(p) {
+			case "submit", "reset":
+				return p
+			}
+			return nil
+		case "a", "select", "textarea":
+			return nil
+		}
+	}
+	return nil
+}
+
+// buttonKind is what activating a button or input does: "submit", "reset",
+// or "" (a plain button, or a field). A <button> with a missing or invalid
+// type is a submit button; an <input type=image> submits too.
+func buttonKind(n *html.Node) string {
+	t := strings.ToLower(strings.TrimSpace(getAttr(n, "type")))
+	switch n.Data {
+	case "button":
+		switch t {
+		case "reset":
+			return "reset"
+		case "button":
+			return ""
+		}
+		return "submit"
+	case "input":
+		switch t {
+		case "submit", "image":
+			return "submit"
+		case "reset":
+			return "reset"
+		}
+	}
+	return ""
+}
+
+// isDetailsSummary reports whether s is its parent <details>' summary — the
+// first <summary> child, the only one that toggles it.
+func isDetailsSummary(s *html.Node) bool {
+	p := s.Parent
+	return p != nil && p.Type == html.ElementNode && p.Namespace == "" && p.Data == "details" &&
+		firstChildElement(p, "summary") == s
+}
+
+// toggleDetails flips a <details>' open attribute and fires toggle, as the
+// summary's activation behaviour does.
+func (b *bridge) toggleDetails(d *html.Node) {
+	oldState, newState := "closed", "open"
+	if hasAttr(d, "open") {
+		oldState, newState = "open", "closed"
+		b.removeAttrMut(d, "open")
+	} else {
+		b.setAttrMut(d, "open", "")
+	}
+	ev := b.newEvent("toggle", false, false, b.wrap(d))
+	_ = ev.js.Set("oldState", oldState)
+	_ = ev.js.Set("newState", newState)
+	b.dispatchOnNode(d, ev)
+}
+
+// disabledControlAt returns the disabled form control a pointer press at n
+// lands on — n itself or the field or button containing it — or nil. A
+// browser dispatches no mouse events and no click there.
+func disabledControlAt(n *html.Node) *html.Node {
+	for p := n; p != nil; p = p.Parent {
+		if p.Type != html.ElementNode || p.Namespace != "" {
+			continue
+		}
+		switch p.Data {
+		case "button", "input", "select", "textarea":
+			if controlDisabled(p) {
+				return p
+			}
+			return nil
+		}
+	}
+	return nil
 }
 
 // preActivate applies a checkbox's or radio button's state change ahead of the
@@ -70,6 +196,7 @@ func (b *bridge) preActivate(n *html.Node) (undo func(), changed bool) {
 
 // setChecked writes a control's checkedness the way the .checked setter does.
 func (b *bridge) setChecked(n *html.Node, on bool) {
+	b.noteDefault(n)
 	if on {
 		b.setAttrMut(n, "checked", "")
 		return

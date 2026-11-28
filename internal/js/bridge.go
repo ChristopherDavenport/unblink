@@ -76,6 +76,8 @@ type bridge struct {
 	protoShadowRoot       *goja.Object
 	protoDocumentType     *goja.Object
 	textSelections        map[*html.Node]*textSelection // input/textarea selection state (installTextSelection)
+	editStart             map[*html.Node]string         // a control's value before the user's uncommitted edit (commitChange)
+	controlDefaults       map[*html.Node]controlDefault // a control's state before its first write, which form reset restores (formreset.go)
 	animatedStrings       map[*goja.Object]*html.Node   // SVGAnimatedString → its element
 	animatedStringOf      map[*html.Node]*goja.Object
 	scriptOrdinal         map[*html.Node]int // classic script → its document position (runDocumentScripts)
@@ -156,6 +158,13 @@ type bridge struct {
 	// only by navigate(), never by SPA pushState/popstate. Loop-goroutine owned.
 	pendingNav *url.URL
 
+	// alert/confirm/prompt (userprompts.go): the calls recorded since they were
+	// last drained, how many were over the cap, and how the current operation
+	// answers them. Loop-goroutine owned.
+	dialogs        []Dialog
+	dialogsDropped int
+	dialogPolicy   DialogPolicy
+
 	// Custom elements + encapsulating Shadow DOM (Phase C / Phase 23). The registry
 	// maps a lowercase tag to its constructor; upgrades reuse the existing node as
 	// `this`. A shadow root has its own detached backing node (a DocumentNode), kept
@@ -216,6 +225,21 @@ type bridge struct {
 	jsSetTimeout   goja.Callable
 	jsClearTimeout goja.Callable
 	noopVal        goja.Value
+
+	// Scroll state (scroll.go): the viewport's position, each scrolled element's,
+	// and the scroll events waiting for the next frame. rafFn is the prelude's
+	// requestAnimationFrame, which delivers them; ioScrolled re-notifies the
+	// page's intersection observers after an interact scroll step.
+	winScroll        scrollPos
+	elemScroll       map[*html.Node]scrollPos
+	scrollQueue      []scrollTarget
+	scrollFrameArmed bool
+	scrollFlushVal   goja.Value
+	rafFn            goja.Callable
+	ioScrolled       goja.Callable
+
+	// Bounds on the per-node state maps (trimNodeState, nodestate.go).
+	textSelectionsBound, editStartBound, controlDefaultsBound, elemScrollBound, dialogReturnsBound int
 
 	// timerAudit, when the prelude registered it, returns {c, t}: clamped
 	// one-shot timers still scheduled (read on the settle-close tick for
@@ -482,6 +506,7 @@ func (b *bridge) install() {
 	b.installEventHandlers()
 	b.installReflection()
 	b.installDialog()
+	b.installUserPrompts()
 	b.installNodeFilter()
 	b.installMutationObserver()
 	b.installCustomElements(win)
@@ -492,6 +517,7 @@ func (b *bridge) install() {
 	b.installSubtle()
 	b.installURL()
 	b.installEncoding()
+	b.installCompression()
 	b.installIsolationGlobals()
 	if b.extHost != nil {
 		b.installExtensionAPI(win)

@@ -19,11 +19,14 @@ func FuzzParseExtract(f *testing.F) {
 	for _, fixture := range []string{
 		"../../testdata/article.input.html",
 		"../../testdata/structured.input.html",
+		"../../testdata/fields.input.html",
 	} {
 		if b, err := os.ReadFile(fixture); err == nil {
 			f.Add(b)
 		}
 	}
+	// label for= cycles and nesting around formless fields.
+	f.Add([]byte(`<label for=a><label for=b><input id=b><input id=a form=x></label></label><label><select><option>o</select></label>`))
 	f.Add([]byte(`<table><tr><td rowspan="3" colspan="2">x<td>y<tr><td itemscope itemprop=a>`))
 	f.Add([]byte(`<script type="application/ld+json">{"@type":[{]}</script><base href="//">`))
 	f.Add([]byte("<a href=\"\x00%zz://[\">t</a><form enctype=multipart/form-data><select><option>"))

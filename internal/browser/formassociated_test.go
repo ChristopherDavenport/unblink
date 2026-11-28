@@ -97,7 +97,7 @@ func TestFormAssociatedCustomElementReachesFormsAndSubmit(t *testing.T) {
 	if _, err := b.Browse(ctx, browser.Request{SessionID: sid, URL: srv.URL, Render: true}); err != nil {
 		t.Fatalf("browse: %v", err)
 	}
-	if _, err := b.Interact(ctx, sid, "#upgrade", "click", "", ""); err != nil {
+	if _, err := b.Interact(ctx, browser.InteractRequest{Session: sid, Selector: "#upgrade", Event: "click"}); err != nil {
 		t.Fatalf("interact: %v", err)
 	}
 	forms, err = b.Forms(ctx, browser.Request{SessionID: sid, UseCurrent: true})

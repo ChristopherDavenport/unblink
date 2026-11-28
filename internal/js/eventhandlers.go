@@ -499,8 +499,15 @@ func panicError(r interface{}) error {
 	return fmt.Errorf("%v", r)
 }
 
-// callReporting calls a page callback (an event listener) and reports an
-// exception it throws, where callSafe would swallow it.
+// callReporting calls a page callback the engine invokes itself — an event
+// listener, a custom element reaction, a MutationObserver callback — and
+// reports an exception it throws, as the standard's "invoke ... with report"
+// does: the caller carries on with the next callback. A Go panic from a native
+// the callback called is recovered and recorded as an engine fault. An
+// interrupt is not an exception: it goes to the diagnostics alone (see
+// reportException). goja leaves it pending while page frames remain on the
+// stack, so page code that triggered the callback is unwound too; at the top
+// level interruptUntil re-arms it.
 func (b *bridge) callReporting(fn goja.Callable, this goja.Value, args ...goja.Value) {
 	var err error
 	func() {

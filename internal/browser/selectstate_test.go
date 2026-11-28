@@ -41,7 +41,7 @@ func TestSelectValueIsOneState(t *testing.T) {
 	if got := value(); got != "s" {
 		t.Errorf("before any choice the select shows its first option: got %q", got)
 	}
-	if _, err := b.Interact(ctx, "s", "#s", "change", "l", ""); err != nil {
+	if _, err := b.Interact(ctx, browser.InteractRequest{Session: "s", Selector: "#s", Event: "change", Value: "l"}); err != nil {
 		t.Fatalf("interact: %v", err)
 	}
 	if got := value(); got != "l" {

@@ -53,8 +53,8 @@ type readArgs struct {
 	// --prefer-markdown default, true/false choose for this one navigation.
 	PreferMarkdown *bool `json:"prefer_markdown,omitempty" jsonschema:"choose which version of the page to fetch. true: ask the site for its own Markdown version (Accept: text/markdown). If the site has one it is returned as-is with kind=markdown — written by the site for agents, usually far fewer tokens, no JavaScript run — but it may differ from what a browser shows, mode=article/full do not apply, and that page has no DOM (links/forms/click/data/extract see nothing on it). If the site has none you get the normal HTML read. false: fetch the normal HTML page, e.g. to re-read a url you first got as Markdown, or before using DOM tools. Omit to use the server default. Works with or without a session, but only when navigating to a url with format=markdown and no wait_for/wait_text; it cannot change a session's current page (use_current) — pass the url again"`
 	// wait_for/wait_text let an agent block the JS render until the content it wants
-	// has hydrated (both imply render=true and need the server started with --js).
-	WaitFor     string `json:"wait_for,omitempty" jsonschema:"CSS selector to wait for in the rendered DOM before returning; forces the JS render even if render=false. wait_met in the result reports whether it appeared"`
+	// has hydrated (both imply render=true and need JavaScript, which --disable-js turns off).
+	WaitFor     string `json:"wait_for,omitempty" jsonschema:"CSS selector to wait for in the rendered DOM before returning; forces the JS render even if render=false. With a session and no url, waits on the session's live page. wait_met in the result reports whether it appeared"`
 	WaitText    string `json:"wait_text,omitempty" jsonschema:"visible-text substring to wait for in the rendered DOM before returning; forces the JS render even if render=false"`
 	WaitTimeout int    `json:"wait_timeout,omitempty" jsonschema:"seconds to wait for wait_for/wait_text before giving up (default ~5s, capped at 30s)"`
 	// One-shot credentials for a stateless fetch (no session), scoped to url's origin.
@@ -133,6 +133,9 @@ func (s *Server) handleRead(ctx context.Context, _ *mcp.CallToolRequest, args re
 	if len(r.JSErrors) > 0 {
 		text += fmt.Sprintf("\n\n---\n_%d uncaught JavaScript error(s) during render — the page may not be fully hydrated (see js_errors in the structured result)._\n", len(r.JSErrors))
 	}
+	if n := len(r.Dialogs) + r.DialogsTruncated; n > 0 {
+		text += fmt.Sprintf("\n\n---\n_The page raised %d alert/confirm/prompt dialog(s) while loading; confirm was answered OK and prompt Cancel (see dialogs in the structured result)._\n", n)
+	}
 	if r.ImageBytes != nil {
 		// Image + include_bytes: return the manifest text and the raw pixels as a
 		// base64 ImageContent block (the SDK encodes Data on the wire).
@@ -187,6 +190,7 @@ const (
 	defaultLinksLimit = 200
 	maxLinksLimit     = 1000
 	maxFormsOut       = 100
+	maxFormlessOut    = 200
 	maxControlsOut    = 300
 )
 
@@ -222,17 +226,26 @@ type formsOut struct {
 	Total     int         `json:"total"`
 	Truncated bool        `json:"truncated,omitempty"`
 	Forms     []page.Form `json:"forms"`
+	// FormlessFields are fields no form owns; interact fills them by selector,
+	// submit_form cannot send them.
+	FormlessFields    []page.Field `json:"formless_fields,omitempty"`
+	FormlessTotal     int          `json:"formless_total,omitempty"`
+	FormlessTruncated bool         `json:"formless_truncated,omitempty"`
 }
 
 func (s *Server) handleForms(ctx context.Context, _ *mcp.CallToolRequest, args formsArgs) (*mcp.CallToolResult, formsOut, error) {
-	forms, err := s.browser.Forms(ctx, args.request())
+	forms, formless, err := s.browser.FormsAndFields(ctx, args.request())
 	if err != nil {
 		return errorResult(err), formsOut{}, nil
 	}
-	out := formsOut{Total: len(forms), Forms: forms}
+	out := formsOut{Total: len(forms), Forms: forms, FormlessFields: formless, FormlessTotal: len(formless)}
 	if len(forms) > maxFormsOut {
 		out.Forms = forms[:maxFormsOut]
 		out.Truncated = true
+	}
+	if len(formless) > maxFormlessOut {
+		out.FormlessFields = formless[:maxFormlessOut]
+		out.FormlessTruncated = true
 	}
 	out.Count = len(out.Forms)
 	return s.framedJSON(out), out, nil
@@ -375,17 +388,20 @@ func (s *Server) handleSubmit(ctx context.Context, _ *mcp.CallToolRequest, args 
 
 type controlsArgs struct {
 	target
+	Text string `json:"text,omitempty" jsonschema:"keep controls whose accessible name (the text field) contains this, case-insensitive — e.g. \"sign in\""`
+	Role string `json:"role,omitempty" jsonschema:"keep controls with this ARIA role: the role attribute, else button for native buttons and submit/reset inputs, tab for tabs"`
+	Kind string `json:"kind,omitempty" jsonschema:"keep controls of this kind: button, submit, reset, tab, summary, role-button or interactive"`
 }
 
 type controlsOut struct {
-	Count     int            `json:"count"`
-	Total     int            `json:"total"`
-	Truncated bool           `json:"truncated,omitempty"`
+	Count     int            `json:"count"`               // controls returned
+	Total     int            `json:"total"`               // controls matching the filters on the page
+	Truncated bool           `json:"truncated,omitempty"` // total exceeded the cap
 	Controls  []page.Control `json:"controls"`
 }
 
 func (s *Server) handleControls(ctx context.Context, _ *mcp.CallToolRequest, args controlsArgs) (*mcp.CallToolResult, controlsOut, error) {
-	ctrls, err := s.browser.Controls(ctx, args.request())
+	ctrls, err := s.browser.FilterControls(ctx, args.request(), browser.ControlFilter{Text: args.Text, Role: args.Role, Kind: args.Kind})
 	if err != nil {
 		return errorResult(err), controlsOut{}, nil
 	}
@@ -402,13 +418,22 @@ func (s *Server) handleControls(ctx context.Context, _ *mcp.CallToolRequest, arg
 
 type requestsArgs struct {
 	target
-	Types []string `json:"types,omitempty" jsonschema:"filter to these resource types; any of html, js, xhr, css, fonts, images, media, websocket, other. Omit for all. Use [\"xhr\"] to find a data-driven page's underlying JSON/API calls without the script/module noise"`
+	Types       []string `json:"types,omitempty" jsonschema:"filter to these resource types; any of html, js, xhr, css, fonts, images, media, websocket, other. Omit for all. Use [\"xhr\"] to find a data-driven page's underlying JSON/API calls without the script/module noise"`
+	URLContains string   `json:"url_contains,omitempty" jsonschema:"keep requests whose URL contains this text (case-insensitive), e.g. /api/ or graphql"`
+	StatusMin   int      `json:"status_min,omitempty" jsonschema:"keep requests whose HTTP status is at least this (e.g. 400 for errors); excludes requests that got no response"`
+	StatusMax   int      `json:"status_max,omitempty" jsonschema:"keep requests whose HTTP status is at most this; excludes requests that got no response"`
+	FailedOnly  bool     `json:"failed_only,omitempty" jsonschema:"keep only requests that got no response: a network error, or one unblink refused (a private address, the download budget). An HTTP error status is a response; use status_min=400 for those"`
 }
 
+// maxRequestsOut caps the requests one call returns; the capture log itself
+// holds up to 4096.
+const maxRequestsOut = 500
+
 type requestsOut struct {
-	Count     int               `json:"count"`           // requests returned (after any type filter)
-	Total     int               `json:"total,omitempty"` // requests captured before the type filter
-	Truncated bool              `json:"truncated,omitempty"`
+	Count     int               `json:"count"`               // requests returned
+	Total     int               `json:"total,omitempty"`     // requests captured before the filters
+	Matched   int               `json:"matched,omitempty"`   // requests the filters kept, when more than the cap returned
+	Truncated bool              `json:"truncated,omitempty"` // the capture log dropped its oldest requests
 	Requests  []page.NetRequest `json:"requests"`
 }
 
@@ -418,32 +443,18 @@ func (s *Server) handleRequests(ctx context.Context, _ *mcp.CallToolRequest, arg
 		return errorResult(err), requestsOut{}, nil
 	}
 	total := len(reqs)
-	if want := kindSet(args.Types); want != nil {
-		filtered := make([]page.NetRequest, 0, len(reqs))
-		for _, r := range reqs {
-			if want[r.Type] {
-				filtered = append(filtered, r)
-			}
-		}
-		reqs = filtered
+	reqs, err = browser.FilterRequests(reqs, browser.RequestFilter{
+		Types: args.Types, URLContains: args.URLContains, StatusMin: args.StatusMin, StatusMax: args.StatusMax, FailedOnly: args.FailedOnly,
+	})
+	if err != nil {
+		return errorResult(err), requestsOut{}, nil
 	}
-	out := requestsOut{Count: len(reqs), Total: total, Truncated: truncated, Requests: reqs}
+	out := requestsOut{Total: total, Truncated: truncated, Requests: reqs}
+	if len(reqs) > maxRequestsOut {
+		out.Matched, out.Requests = len(reqs), reqs[:maxRequestsOut]
+	}
+	out.Count = len(out.Requests)
 	return s.framedJSON(out), out, nil
-}
-
-// kindSet builds a lookup of the requested resource types (lowercased, trimmed),
-// or nil when none were given so the caller keeps every request.
-func kindSet(types []string) map[string]bool {
-	m := make(map[string]bool, len(types))
-	for _, t := range types {
-		if t = strings.ToLower(strings.TrimSpace(t)); t != "" {
-			m[t] = true
-		}
-	}
-	if len(m) == 0 {
-		return nil
-	}
-	return m
 }
 
 // --- console ---
@@ -480,18 +491,35 @@ func (s *Server) handleConsole(ctx context.Context, _ *mcp.CallToolRequest, args
 // --- cookies ---
 
 type cookiesArgs struct {
-	Session string      `json:"session" jsonschema:"session id whose cookie jar to operate on (required)"`
-	Action  string      `json:"action,omitempty" jsonschema:"list (default), set, or clear"`
-	URL     string      `json:"url,omitempty" jsonschema:"origin to scope by (absolute http(s) URL); defaults to the session's current page"`
-	Cookies []cookieArg `json:"cookies,omitempty" jsonschema:"cookies to add or update (set action): name + value"`
+	Session string         `json:"session" jsonschema:"session id whose cookie jar to operate on (required)"`
+	Action  string         `json:"action,omitempty" jsonschema:"list (default; the cookies a request to url carries, HttpOnly ones included, each with domain, host_only, path, secure, http_only, same_site and expires), set, or clear"`
+	URL     string         `json:"url,omitempty" jsonschema:"URL to scope by (absolute http(s) URL; its host and path decide which cookies it sees and where a set cookie goes); defaults to the session's current page"`
+	Cookies []cookieSetArg `json:"cookies,omitempty" jsonschema:"cookies to add or update (set action), as if url's server had sent them. All are checked before any is stored; one invalid entry fails the call"`
+	Names   []string       `json:"names,omitempty" jsonschema:"for clear: remove only the cookies of these names (default: every cookie url sees)"`
+}
+
+// cookieSetArg is one cookie for cookies action=set.
+type cookieSetArg struct {
+	Name     string `json:"name" jsonschema:"cookie name"`
+	Value    string `json:"value" jsonschema:"cookie value"`
+	Domain   string `json:"domain,omitempty" jsonschema:"share the cookie with this domain and its subdomains; it must be url's host or a parent of it, and not a public suffix such as com or co.uk. Omit for a host-only cookie"`
+	Path     string `json:"path,omitempty" jsonschema:"path the cookie applies to (starts with /); omitted, url's directory"`
+	Expires  string `json:"expires,omitempty" jsonschema:"expiry as an RFC 3339 time (2027-01-02T15:04:05Z); omit both this and max_age for a session cookie"`
+	MaxAge   int    `json:"max_age,omitempty" jsonschema:"lifetime in seconds (instead of expires)"`
+	Secure   bool   `json:"secure,omitempty" jsonschema:"send only over https; needs an https url (an http url also cannot overwrite an existing Secure cookie)"`
+	HTTPOnly bool   `json:"http_only,omitempty" jsonschema:"hide the cookie from page JavaScript (document.cookie)"`
+	SameSite string `json:"same_site,omitempty" jsonschema:"Strict, Lax or None (None needs secure). Recorded and listed; unblink does not apply SameSite to requests"`
 }
 
 func (s *Server) handleCookies(_ context.Context, _ *mcp.CallToolRequest, args cookiesArgs) (*mcp.CallToolResult, browser.CookiesResult, error) {
 	set := make([]browser.CookieInput, 0, len(args.Cookies))
 	for _, c := range args.Cookies {
-		set = append(set, browser.CookieInput{Name: c.Name, Value: c.Value})
+		set = append(set, browser.CookieInput{
+			Name: c.Name, Value: c.Value, Domain: c.Domain, Path: c.Path, Expires: c.Expires, MaxAge: c.MaxAge,
+			Secure: c.Secure, HTTPOnly: c.HTTPOnly, SameSite: c.SameSite,
+		})
 	}
-	res, err := s.browser.Cookies(args.Session, args.Action, args.URL, set)
+	res, err := s.browser.Cookies(args.Session, args.Action, args.URL, set, args.Names)
 	if err != nil {
 		return errorResult(err), browser.CookiesResult{}, nil
 	}
@@ -501,15 +529,59 @@ func (s *Server) handleCookies(_ context.Context, _ *mcp.CallToolRequest, args c
 // --- interact ---
 
 type interactArgs struct {
-	Session  string `json:"session" jsonschema:"the session whose current page to act on (required)"`
-	Selector string `json:"selector" jsonschema:"CSS selector for the target element (use the controls tool to discover selectors)"`
-	Event    string `json:"event,omitempty" jsonschema:"interaction to dispatch: click (default; a full press gesture that activates press/pointer-based widgets), hover, focus, input, change, keydown, keyup, keypress, or submit"`
-	Value    string `json:"value,omitempty" jsonschema:"value to set on a form control before dispatching (for input/change, or to type text before a keydown)"`
-	Key      string `json:"key,omitempty" jsonschema:"key to press for event=keydown/keyup/keypress, e.g. Enter, Escape, Tab, ArrowDown, or a single character (defaults to Enter); Enter on a control inside a form submits it"`
+	Session    string               `json:"session" jsonschema:"the session whose current page to act on (required)"`
+	Selector   string               `json:"selector,omitempty" jsonschema:"CSS selector for the target element (use the controls tool to discover selectors). Required except for keydown/keyup/keypress/type, which act on the focused element when it is omitted, and scroll, which scrolls the page when it is omitted"`
+	Event      string               `json:"event,omitempty" jsonschema:"interaction to dispatch: click (default; a full press gesture that activates press/pointer-based widgets and does what a click does in a browser: a submit button submits its form, reported as pending_navigation; a reset button resets it; a summary toggles its details; a checkbox, radio or label toggles; a disabled control gets nothing), dblclick, contextmenu (right-button press), hover, focus, input (set value in one write + one input event), change, type (focus, then type value key by key), keydown, keyup, keypress, submit, or scroll (scroll the page, or the selector's scrollable element, down one viewport: a wheel, then scroll/scrollend, then the page's IntersectionObservers see their targets leave and re-enter view — what infinite-scroll lists load more on. There is no layout, so a page that gates loading on real element positions will not respond; scrolled in the result counts the steps that moved)"`
+	Value      string               `json:"value,omitempty" jsonschema:"for input/change: the value written to the control before the event; on a <select>, the option to choose by value, else by visible text. For type: the text typed one key at a time (at most 2048 characters). With keydown: written before the key is pressed"`
+	Values     []string             `json:"values,omitempty" jsonschema:"options to select on a <select multiple>, each by value or visible text (replaces the selection); use with event=change"`
+	Key        string               `json:"key,omitempty" jsonschema:"key to press for event=keydown/keyup/keypress, e.g. Enter, Escape, Tab, ArrowDown, a single character, or a chord like Control+a (defaults to Enter); Enter on an input inside a form submits it"`
+	Keys       []string             `json:"keys,omitempty" jsonschema:"key presses to send in order (implies event=keydown; at most 256), each a key name (Enter, Tab, Backspace, Delete, ArrowDown, Escape, Space, F5…), one character, or a chord joining modifiers with + (Control+a, Shift+Tab). A character is typed into a text control at its caret (a number field refuses non-numeric characters); Backspace/Delete edit it; Control+a selects all; Tab/Shift+Tab move focus in tab order; Enter on a button or link and Space on a button or checkbox click it"`
+	Modifiers  []string             `json:"modifiers,omitempty" jsonschema:"modifier keys held for the whole action: Shift, Control, Alt, Meta. Sets ctrlKey/shiftKey/altKey/metaKey on its mouse and keyboard events (e.g. a Control+click)"`
+	Clear      bool                 `json:"clear,omitempty" jsonschema:"for event=type: empty the control first (select all, then Backspace)"`
+	PressEnter bool                 `json:"press_enter,omitempty" jsonschema:"for event=type: press Enter after typing (submits an input's form)"`
+	Times      int                  `json:"times,omitempty" jsonschema:"for event=scroll: how many viewport-height steps to scroll (1-20, default 1); the page settles after each, so a page each step loads is in before the next"`
+	Actions    []interactActionArgs `json:"actions,omitempty" jsonschema:"several actions to run in order in one call (at most 20), instead of the single-action fields above (passing both is an error); each settles before the next runs. The batch stops at the first action whose selector matches nothing or that cannot run, and after one that requests a navigation; the result's actions lists each attempted action as {index, matched, error, navigated, scrolled}. wait_for/wait_text apply after the last action"`
+	// wait_for/wait_text mirror read's: hold the post-action settle open for content
+	// the action triggers later (a debounced search, a polled status, a slow fetch).
+	WaitFor     string `json:"wait_for,omitempty" jsonschema:"CSS selector to wait for in the live DOM after the action before returning. wait_met in the result reports whether it appeared"`
+	WaitText    string `json:"wait_text,omitempty" jsonschema:"visible-text substring to wait for in the live DOM after the action before returning"`
+	WaitTimeout int    `json:"wait_timeout,omitempty" jsonschema:"seconds to wait for wait_for/wait_text before giving up (default ~5s, capped at 30s)"`
+	// Page dialogs never block; this is how they are answered during the call.
+	Dialog     string  `json:"dialog,omitempty" jsonschema:"how the page's alert/confirm/prompt calls during this call are answered (they never block). Omitted: a confirm returns true — so an 'Are you sure?' guarding a delete goes through — and a prompt returns prompt_text if given, else null. accept: as omitted, but a prompt without prompt_text returns its default value. dismiss: confirm returns false, prompt null. The result's dialogs lists every call as {type, message, default, accepted, response}"`
+	PromptText *string `json:"prompt_text,omitempty" jsonschema:"the text the page's prompt() calls return (answering OK)"`
+}
+
+// interactActionArgs is one entry of interact's actions; each field means what
+// the same-named single-action parameter does.
+type interactActionArgs struct {
+	Selector   string   `json:"selector,omitempty" jsonschema:"CSS selector for the target element (as the top-level selector)"`
+	Event      string   `json:"event,omitempty" jsonschema:"interaction to dispatch (as the top-level event; default click)"`
+	Value      string   `json:"value,omitempty" jsonschema:"as the top-level value"`
+	Values     []string `json:"values,omitempty" jsonschema:"as the top-level values"`
+	Key        string   `json:"key,omitempty" jsonschema:"as the top-level key"`
+	Keys       []string `json:"keys,omitempty" jsonschema:"as the top-level keys"`
+	Modifiers  []string `json:"modifiers,omitempty" jsonschema:"as the top-level modifiers"`
+	Clear      bool     `json:"clear,omitempty" jsonschema:"as the top-level clear"`
+	PressEnter bool     `json:"press_enter,omitempty" jsonschema:"as the top-level press_enter"`
+	Times      int      `json:"times,omitempty" jsonschema:"as the top-level times"`
 }
 
 func (s *Server) handleInteract(ctx context.Context, _ *mcp.CallToolRequest, args interactArgs) (*mcp.CallToolResult, browser.InteractResult, error) {
-	r, err := s.browser.Interact(ctx, args.Session, args.Selector, args.Event, args.Value, args.Key)
+	req := browser.InteractRequest{
+		Session: args.Session, Selector: args.Selector, Event: args.Event, Value: args.Value, Values: args.Values,
+		Key: args.Key, Keys: args.Keys, Modifiers: args.Modifiers, Clear: args.Clear, PressEnter: args.PressEnter,
+		Times: args.Times, WaitFor: args.WaitFor, WaitText: args.WaitText, Dialog: args.Dialog, PromptText: args.PromptText,
+	}
+	for _, a := range args.Actions {
+		req.Actions = append(req.Actions, browser.InteractAction{
+			Selector: a.Selector, Event: a.Event, Value: a.Value, Values: a.Values, Key: a.Key,
+			Keys: a.Keys, Modifiers: a.Modifiers, Clear: a.Clear, PressEnter: a.PressEnter, Times: a.Times,
+		})
+	}
+	if args.WaitTimeout > 0 {
+		req.WaitTimeout = time.Duration(args.WaitTimeout) * time.Second
+	}
+	r, err := s.browser.Interact(ctx, req)
 	if err != nil {
 		return errorResult(err), browser.InteractResult{}, nil
 	}

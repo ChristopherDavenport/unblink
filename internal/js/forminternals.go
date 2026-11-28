@@ -266,7 +266,7 @@ func (b *bridge) invokeLifecycleArgs(n *html.Node, name string, args ...goja.Val
 		return
 	}
 	if fn, ok := goja.AssertFunction(o.Get(name)); ok {
-		b.callSafe(fn, o, args...)
+		b.callReporting(fn, o, args...)
 	}
 }
 
@@ -313,9 +313,9 @@ func (b *bridge) validateForm(form *html.Node) bool {
 	return ok
 }
 
-// resetForm is form.reset(): a cancelable reset event, then formResetCallback on each
-// form-associated custom element. Native controls are not restored — the engine keeps
-// a control's current value in its value attribute and has no separate default.
+// resetForm is form.reset(): a cancelable reset event, then each control back to its
+// default — a native control to the state recorded before its first change
+// (formreset.go), a form-associated custom element through formResetCallback.
 func (b *bridge) resetForm(form *html.Node) {
 	if form == nil || form.Data != "form" {
 		return
@@ -327,7 +327,9 @@ func (b *bridge) resetForm(form *html.Node) {
 	for _, c := range b.formControls(form) {
 		if b.isFACE(c) {
 			b.invokeLifecycleArgs(c, "formResetCallback")
+			continue
 		}
+		b.resetControl(c)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/christopherdavenport/unblink/internal/browser"
@@ -184,6 +185,173 @@ document.getElementById('q').addEventListener('keydown', function (e) {
 	}
 }
 
+// formlessLoginHost serves a login box its script renders with no <form>: the
+// Sign in handler reads the fields and replaces the box with a greeting. Only
+// the forms tool's formless_fields tells an agent the boxes exist and how to
+// address them.
+func formlessLoginHost() Host {
+	return func() (http.Handler, error) {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<!doctype html><html><body>
+<h1>Account</h1><div id="app">loading</div>
+<script>
+document.getElementById('app').innerHTML =
+  '<label for="u">Email address</label><input id="u" type="email">' +
+  '<label>Password <input id="p" type="password"></label>' +
+  '<button id="go">Sign in</button>';
+document.getElementById('go').addEventListener('click', function () {
+  document.getElementById('app').innerHTML = '<p>formless-login-sentinel for ' +
+    document.getElementById('u').value + ': the script read both boxes and rendered this greeting with enough prose to survive reduction.</p>';
+});
+</script></body></html>`)
+		}), nil
+	}
+}
+
+// polledStatusHost serves a job page whose Start button polls /status every
+// 150ms; the fourth poll reports done and the page renders the result. The gaps
+// between polls outlast the settle's quiet window, so only interact's wait_for
+// holds the settle until the result exists.
+func polledStatusHost() Host {
+	return func() (http.Handler, error) {
+		var polls atomic.Int32
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/":
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = io.WriteString(w, `<!doctype html><html><body>
+<h1>Export</h1><button id="start">Start export</button><div id="status">idle</div>
+<script>
+document.getElementById('start').addEventListener('click', function () {
+  document.getElementById('status').textContent = 'working';
+  var id = setInterval(function () {
+    fetch('/status').then(function (r) { return r.text(); }).then(function (s) {
+      if (s !== 'done' || document.getElementById('result')) return;
+      clearInterval(id);
+      var p = document.createElement('p');
+      p.id = 'result';
+      p.textContent = 'polled-result-sentinel: the export finished after several status polls, and the page rendered this result paragraph.';
+      document.body.appendChild(p);
+    });
+  }, 150);
+});
+</script></body></html>`)
+			case "/status":
+				if polls.Add(1) >= 4 {
+					_, _ = io.WriteString(w, "done")
+				} else {
+					_, _ = io.WriteString(w, "pending")
+				}
+			default:
+				http.NotFound(w, r)
+			}
+		}), nil
+	}
+}
+
+// signupFormHost serves a script-rendered signup form that grows as it is
+// filled: the plan select and the submit button render only after the email
+// field gets input, on a timer like a framework re-render.
+func signupFormHost() Host {
+	return func() (http.Handler, error) {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<!doctype html><html><body>
+<h1>Create an account</h1><div id="app"><input id="email" aria-label="Email"><input id="name" aria-label="Name"></div>
+<script>
+var app = document.getElementById('app');
+document.getElementById('email').addEventListener('input', function once() {
+  this.removeEventListener('input', once);
+  setTimeout(function () {
+    app.insertAdjacentHTML('beforeend', '<select id="plan"><option value="">Plan</option><option value="team">Team plan</option></select><button id="create">Create account</button>');
+    document.getElementById('create').addEventListener('click', function () {
+      var p = document.createElement('p');
+      p.textContent = 'signup-sentinel: created ' + document.getElementById('name').value + ' on the ' +
+        document.getElementById('plan').value + ' plan, confirmation sent to ' + document.getElementById('email').value + '.';
+      document.body.appendChild(p);
+    });
+  }, 50);
+});
+</script></body></html>`)
+		}), nil
+	}
+}
+
+// infiniteFeedHost serves a list whose next story loads (from /story?n=N) when
+// the sentinel after it intersects the viewport.
+func infiniteFeedHost() Host {
+	return func() (http.Handler, error) {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/":
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = io.WriteString(w, `<!doctype html><html><body>
+<h1>Stories</h1><main id="feed"></main><div id="more">Loading…</div>
+<script>
+var feed = document.getElementById('feed'), n = 0;
+new IntersectionObserver(function (entries) {
+  if (!entries[0].isIntersecting) return;
+  n++;
+  fetch('/story?n=' + n).then(function (r) { return r.text(); }).then(function (t) {
+    var p = document.createElement('p'); p.textContent = t; feed.appendChild(p);
+  });
+}).observe(document.getElementById('more'));
+</script></body></html>`)
+			case "/story":
+				n := r.URL.Query().Get("n")
+				after := map[string]string{"1": "on load", "2": "after the first scroll", "3": "after the second scroll"}[n]
+				_, _ = io.WriteString(w, "feed-sentinel: story "+n+" arrived "+after+".")
+			default:
+				http.NotFound(w, r)
+			}
+		}), nil
+	}
+}
+
+// autocompleteHost serves a classic keyup-driven autocomplete: suggestions are
+// rendered from the field's value on each keyup, so only real per-key input
+// (interact event=type) reaches them — a one-shot value write fires no keyup.
+func autocompleteHost() Host {
+	return func() (http.Handler, error) {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<!doctype html><html><body>
+<h1>Fruit picker</h1><label for="q">Fruit</label><input id="q" autocomplete="off">
+<ul id="suggest"></ul><p id="picked">nothing picked</p>
+<script>
+var fruit = ['apple', 'apricot', 'pomegranate', 'pomelo', 'plum'];
+var q = document.getElementById('q'), list = document.getElementById('suggest');
+q.addEventListener('keyup', function () {
+  list.innerHTML = '';
+  if (!q.value) return;
+  fruit.filter(function (f) { return f.indexOf(q.value) === 0; }).forEach(function (f) {
+    var li = document.createElement('li');
+    li.id = 's-' + f;
+    li.textContent = f;
+    li.addEventListener('click', function () {
+      document.getElementById('picked').textContent = 'picked-' + f + '-sentinel: the suggestion chosen from the typed prefix.';
+    });
+    list.appendChild(li);
+  });
+});
+</script></body></html>`)
+		}), nil
+	}
+}
+
 // deferredTimerHost serves a page that injects its real content from a
 // setTimeout well beyond the render budget — the timer clamp must pull it in so
 // the content still materializes.
@@ -306,6 +474,48 @@ func navHost() Host {
 <article><h1>Home</h1><p>home page body with sufficient words to survive reduction and remain present in the output.</p></article>
 <script>document.getElementById('go').addEventListener('click', function () { location.href = 'https://example.com/dest'; });</script>
 </body></html>`)
+		}), nil
+	}
+}
+
+// submitButtonHost serves a search form whose action is absolute (so the
+// submission's URL does not depend on the test server's port).
+func submitButtonHost() Host {
+	return func() (http.Handler, error) {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<!doctype html><html><body>
+<h1>Catalogue</h1>
+<form action="https://example.com/search"><input name="q" value="quince"><input type="hidden" name="scope" value="all"><button id="find">Find</button></form>
+</body></html>`)
+		}), nil
+	}
+}
+
+// confirmDeleteHost serves an invoice list whose delete button asks confirm()
+// before removing the row.
+func confirmDeleteHost() Host {
+	return func() (http.Handler, error) {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<!doctype html><html><body>
+<h1>Invoices</h1><ul id="list"><li id="row-42">invoice-sentinel: invoice 42 for the harbour survey, due in March. <button id="delete-42">Delete</button></li></ul>
+<p id="status"></p>
+<script>
+document.getElementById('delete-42').addEventListener('click', function () {
+  if (!confirm('Delete invoice 42?')) return;
+  document.getElementById('row-42').remove();
+  document.getElementById('status').textContent = 'invoice deleted';
+});
+</script></body></html>`)
 		}), nil
 	}
 }
@@ -1099,6 +1309,136 @@ func cases() []Case {
 			MustPass: true,
 		},
 		{
+			// A script-rendered login outside any form: forms lists the boxes under
+			// their labels with selectors, interact fills them and clicks Sign in.
+			Name:    "formless-login-interact",
+			Host:    formlessLoginHost(),
+			Browser: []browser.Option{browser.WithJS(2 * time.Second)},
+			Steps: []Step{
+				{Tool: "session", Args: map[string]any{"action": "new", "session": "fl"}},
+				{Tool: "browse", Path: "/", Args: map[string]any{"session": "fl"}},
+				{Tool: "forms", Args: map[string]any{"session": "fl", "use_current": true}},
+				{Tool: "interact", Args: map[string]any{"session": "fl", "selector": "#u", "event": "input", "value": "ada@example.com"}},
+				{Tool: "interact", Args: map[string]any{"session": "fl", "selector": "#p", "event": "input", "value": "hunter22"}},
+				{Tool: "interact", Args: map[string]any{"session": "fl", "selector": "#go"}},
+				{Tool: "read", Args: map[string]any{"session": "fl", "use_current": true, "mode": "full"}},
+			},
+			Scorers: []Scorer{
+				FormlessFields(2, map[string]string{"Email address": "#u", "Password": "#p"}),
+				InteractChanged(5, true),
+				Recall(6, "formless-login-sentinel for ada@example.com"),
+			},
+			Floor:    0.9,
+			MustPass: true,
+		},
+		{
+			// "The Sign in button": controls' text filter returns just that control's
+			// selector, and role/kind narrow the same way.
+			Name:    "controls-filter-sign-in",
+			Host:    formlessLoginHost(),
+			Browser: []browser.Option{browser.WithJS(2 * time.Second)},
+			Steps: []Step{
+				{Tool: "controls", Path: "/", Args: map[string]any{"text": "sign in"}},
+				{Tool: "controls", Path: "/", Args: map[string]any{"role": "button", "kind": "button"}},
+				{Tool: "controls", Path: "/", Args: map[string]any{"text": "checkout"}},
+			},
+			Scorers: []Scorer{
+				ControlsFound(0, "#go"),
+				ControlsFound(1, "#go"),
+				ControlsFound(2),
+			},
+			Floor:    0.9,
+			MustPass: true,
+		},
+		{
+			// Click, then wait for a result the page polls for: interact's wait_for
+			// holds the settle across the polls, and wait_met says the result arrived.
+			Name:    "interact-wait-polled-result",
+			Host:    polledStatusHost(),
+			Browser: []browser.Option{browser.WithJS(3 * time.Second), browser.WithJSAllowPrivate(true)},
+			Steps: []Step{
+				{Tool: "session", Args: map[string]any{"action": "new", "session": "pw"}},
+				{Tool: "browse", Path: "/", Args: map[string]any{"session": "pw"}},
+				{Tool: "interact", Args: map[string]any{"session": "pw", "selector": "#start", "wait_for": "#result"}},
+				{Tool: "read", Args: map[string]any{"session": "pw", "use_current": true, "mode": "full"}},
+			},
+			Scorers: []Scorer{
+				InteractChanged(2, true),
+				WaitMet(2, true),
+				Recall(3, "polled-result-sentinel"),
+			},
+			Floor:    0.9,
+			MustPass: true,
+		},
+		{
+			// A form that grows as it is filled, completed and submitted in one
+			// interact call: actions runs in order with a settle after each, so the
+			// fields a re-render adds exist when their action runs.
+			Name:    "interact-actions-signup",
+			Host:    signupFormHost(),
+			Browser: []browser.Option{browser.WithJS(2 * time.Second)},
+			Steps: []Step{
+				{Tool: "session", Args: map[string]any{"action": "new", "session": "su"}},
+				{Tool: "browse", Path: "/", Args: map[string]any{"session": "su"}},
+				{Tool: "interact", Args: map[string]any{"session": "su", "actions": []map[string]any{
+					{"selector": "#email", "event": "type", "value": "ana@example.com"},
+					{"selector": "#name", "event": "type", "value": "Ana"},
+					{"selector": "#plan", "event": "change", "value": "Team plan"},
+					{"selector": "#create"},
+				}}},
+				{Tool: "read", Args: map[string]any{"session": "su", "use_current": true, "mode": "full"}},
+			},
+			Scorers: []Scorer{
+				InteractChanged(2, true),
+				Recall(3, "signup-sentinel: created Ana on the team plan, confirmation sent to ana@example.com"),
+			},
+			Floor:    0.9,
+			MustPass: true,
+		},
+		{
+			// An infinite list that loads its next page when an IntersectionObserver
+			// sentinel comes into view: event=scroll with times steps through it,
+			// each step settling so the page it loads is in before the next.
+			Name:    "interact-scroll-infinite-feed",
+			Host:    infiniteFeedHost(),
+			Browser: []browser.Option{browser.WithJS(2 * time.Second), browser.WithJSAllowPrivate(true)},
+			Steps: []Step{
+				{Tool: "session", Args: map[string]any{"action": "new", "session": "feed"}},
+				{Tool: "browse", Path: "/", Args: map[string]any{"session": "feed"}},
+				{Tool: "interact", Args: map[string]any{"session": "feed", "event": "scroll", "times": 2}},
+				{Tool: "read", Args: map[string]any{"session": "feed", "use_current": true, "mode": "full"}},
+			},
+			Scorers: []Scorer{
+				InteractChanged(2, true),
+				Recall(3, "feed-sentinel: story 3 arrived after the second scroll"),
+				NotRecall(3, "feed-sentinel: story 4"),
+			},
+			Floor:    0.9,
+			MustPass: true,
+		},
+		{
+			// Type a prefix key by key into a keyup-driven autocomplete, then pick
+			// the suggestion it rendered: event=type delivers the per-key events a
+			// one-shot value write never fires.
+			Name:    "interact-type-autocomplete",
+			Host:    autocompleteHost(),
+			Browser: []browser.Option{browser.WithJS(2 * time.Second)},
+			Steps: []Step{
+				{Tool: "session", Args: map[string]any{"action": "new", "session": "ac"}},
+				{Tool: "browse", Path: "/", Args: map[string]any{"session": "ac"}},
+				{Tool: "interact", Args: map[string]any{"session": "ac", "selector": "#q", "event": "type", "value": "pome"}},
+				{Tool: "interact", Args: map[string]any{"session": "ac", "selector": "#s-pomegranate"}},
+				{Tool: "read", Args: map[string]any{"session": "ac", "use_current": true, "mode": "full"}},
+			},
+			Scorers: []Scorer{
+				InteractChanged(2, true),
+				InteractChanged(3, true),
+				Recall(4, "picked-pomegranate-sentinel"),
+			},
+			Floor:    0.9,
+			MustPass: true,
+		},
+		{
 			// A setTimeout 7s past a 2s budget: the timer clamp pulls it in so the
 			// deferred content still materializes (pre-Phase-21 it vanished).
 			Name:    "timer-deferred-content",
@@ -1165,6 +1505,47 @@ func cases() []Case {
 			},
 			Scorers: []Scorer{
 				PendingNavigation(2, "https://example.com/dest"),
+			},
+			Floor:    0.9,
+			MustPass: true,
+		},
+		{
+			// A click on a form's submit button submits it, as in a browser; the
+			// submission comes back as pending_navigation. A second identical
+			// submission is reported again: the document never left, so the same
+			// URL is still a navigation away.
+			Name:    "interact-submit-button-navigation",
+			Host:    submitButtonHost(),
+			Browser: []browser.Option{browser.WithJS(2 * time.Second)},
+			Steps: []Step{
+				{Tool: "session", Args: map[string]any{"action": "new", "session": "sb"}},
+				{Tool: "browse", Path: "/", Args: map[string]any{"session": "sb"}},
+				{Tool: "interact", Args: map[string]any{"session": "sb", "selector": "#find"}},
+				{Tool: "interact", Args: map[string]any{"session": "sb", "selector": "#find"}},
+			},
+			Scorers: []Scorer{
+				PendingNavigation(2, "https://example.com/search?q=quince&scope=all"),
+				PendingNavigation(3, "https://example.com/search?q=quince&scope=all"),
+			},
+			Floor:    0.9,
+			MustPass: true,
+		},
+		{
+			// A delete guarded by confirm(): dialog=dismiss answers Cancel, so the
+			// row stays, and the result says what the page asked.
+			Name:    "interact-confirm-dismissed",
+			Host:    confirmDeleteHost(),
+			Browser: []browser.Option{browser.WithJS(2 * time.Second)},
+			Steps: []Step{
+				{Tool: "session", Args: map[string]any{"action": "new", "session": "cd"}},
+				{Tool: "browse", Path: "/", Args: map[string]any{"session": "cd"}},
+				{Tool: "interact", Args: map[string]any{"session": "cd", "selector": "#delete-42", "dialog": "dismiss"}},
+				{Tool: "read", Args: map[string]any{"session": "cd", "use_current": true, "mode": "full"}},
+			},
+			Scorers: []Scorer{
+				InteractDialog(2, "confirm", false),
+				Recall(3, "invoice-sentinel: invoice 42 for the harbour survey"),
+				NotRecall(3, "invoice deleted"),
 			},
 			Floor:    0.9,
 			MustPass: true,

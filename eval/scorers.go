@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/christopherdavenport/unblink/internal/browser"
@@ -585,6 +586,61 @@ func FormShape(at int, method string, fields []FieldSpec) Scorer {
 	}}
 }
 
+// FormlessFields checks that a forms result lists each wanted field outside any
+// form under its label, with the selector an agent would hand to interact.
+func FormlessFields(at int, wantSelectorByLabel map[string]string) Scorer {
+	return Scorer{Name: "formless-fields", Axis: AxisStructure, Fn: func(tr *Transcript) (float64, string) {
+		r, why, ok := resultAt(tr, at)
+		if !ok {
+			return 0, why
+		}
+		var fo formsOut
+		if err := into(r.sr.Result, &fo); err != nil {
+			return 0, "decode forms: " + err.Error()
+		}
+		got := map[string]string{}
+		for _, f := range fo.FormlessFields {
+			got[f.Label] = f.Selector
+		}
+		passed := 0
+		var problems []string
+		for label, sel := range wantSelectorByLabel {
+			if got[label] == sel {
+				passed++
+			} else {
+				problems = append(problems, fmt.Sprintf("%q:selector=%q≠%q", label, got[label], sel))
+			}
+		}
+		detail := fmt.Sprintf("%d/%d formless fields", passed, len(wantSelectorByLabel))
+		if len(problems) > 0 {
+			sort.Strings(problems)
+			detail += "; " + strings.Join(problems, ", ")
+		}
+		return frac(passed, len(wantSelectorByLabel)), detail
+	}}
+}
+
+// ControlsFound checks that a filtered controls result holds exactly the wanted
+// selectors, in order: the filter found the control and nothing else.
+func ControlsFound(at int, wantSelectors ...string) Scorer {
+	return Scorer{Name: "controls-found", Axis: AxisStructure, Fn: func(tr *Transcript) (float64, string) {
+		r, why, ok := resultAt(tr, at)
+		if !ok {
+			return 0, why
+		}
+		var co controlsOut
+		if err := into(r.sr.Result, &co); err != nil {
+			return 0, "decode controls: " + err.Error()
+		}
+		var got []string
+		for _, c := range co.Controls {
+			got = append(got, c.Selector)
+		}
+		match := strings.Join(got, ",") == strings.Join(wantSelectors, ",") && co.Total == len(wantSelectors)
+		return boolScore(match), fmt.Sprintf("selectors=%v total=%d (want %v)", got, co.Total, wantSelectors)
+	}}
+}
+
 func containsAll(have, want []string) bool {
 	set := map[string]bool{}
 	for _, h := range have {
@@ -769,7 +825,8 @@ func RenderPresence(plainAt int, absent []string, renderAt int, present []string
 	}}
 }
 
-// WaitMet asserts a read's wait_met flag — the outcome of a wait_for/wait_text gate.
+// WaitMet asserts a read's or an interact's wait_met flag — the outcome of a
+// wait_for/wait_text gate (both results carry it under the same name).
 func WaitMet(at int, want bool) Scorer {
 	return Scorer{Name: "wait-met", Axis: AxisRender, Fn: func(tr *Transcript) (float64, string) {
 		r, why, ok := resultAt(tr, at)
@@ -893,6 +950,28 @@ func PendingNavigation(at int, wantURL string) Scorer {
 			return 0, fmt.Sprintf("pending_navigation=%q, want %q", ir.PendingNavigation, wantURL)
 		}
 		return 1, "pending_navigation=" + ir.PendingNavigation
+	}}
+}
+
+// InteractDialog asserts an interact reported exactly one page dialog, of type
+// typ, answered accepted (OK) or not (Cancel).
+func InteractDialog(at int, typ string, accepted bool) Scorer {
+	return Scorer{Name: "interact-dialog", Axis: AxisRender, Fn: func(tr *Transcript) (float64, string) {
+		r, why, ok := resultAt(tr, at)
+		if !ok {
+			return 0, why
+		}
+		var ir browser.InteractResult
+		if err := into(r.sr.Result, &ir); err != nil {
+			return 0, "decode interact: " + err.Error()
+		}
+		if len(ir.Dialogs) != 1 {
+			return 0, fmt.Sprintf("dialogs=%+v, want one %s", ir.Dialogs, typ)
+		}
+		if d := ir.Dialogs[0]; d.Type != typ || d.Accepted != accepted {
+			return 0, fmt.Sprintf("dialog=%+v, want type %s accepted=%v", d, typ, accepted)
+		}
+		return 1, fmt.Sprintf("%s answered accepted=%v", typ, accepted)
 	}}
 }
 

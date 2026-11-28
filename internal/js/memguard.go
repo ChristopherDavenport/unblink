@@ -1,6 +1,7 @@
 package js
 
 import (
+	"runtime"
 	"runtime/metrics"
 	"sync"
 	"time"
@@ -21,6 +22,11 @@ type memGuard struct {
 	limit     uint64 // bytes; 0 disables the guard entirely
 	threshold uint64 // interrupt when live heap exceeds this (90% of limit)
 
+	// sample reads the heap gauge (ok false when it is unavailable) and collect
+	// forces a garbage collection; tests replace both.
+	sample  func() (bytes uint64, ok bool)
+	collect func()
+
 	mu       sync.Mutex
 	runtimes map[*goja.Runtime]struct{}
 
@@ -38,6 +44,36 @@ const (
 	heapObjectsMetric = "/memory/classes/heap/objects:bytes"
 )
 
+// readHeapObjects is the production sampler.
+func readHeapObjects() (uint64, bool) {
+	s := []metrics.Sample{{Name: heapObjectsMetric}}
+	metrics.Read(s)
+	if s[0].Value.Kind() != metrics.KindUint64 {
+		return 0, false
+	}
+	return s[0].Value.Uint64(), true
+}
+
+// forcedGC rate-limits collectGarbage across every guard in the process (one
+// per engine), so engines sharing a heap never stack collections.
+var forcedGC struct {
+	mu   sync.Mutex
+	last time.Time
+}
+
+// collectGarbage runs a full collection unless one was forced less than a
+// sample interval ago. A caller that finds one just ran waits for it (the
+// mutex is held through runtime.GC) and then reads a freshly swept heap.
+func collectGarbage() {
+	forcedGC.mu.Lock()
+	defer forcedGC.mu.Unlock()
+	if time.Since(forcedGC.last) < memGuardSampleInterval {
+		return
+	}
+	runtime.GC()
+	forcedGC.last = time.Now()
+}
+
 // newMemGuard returns a running guard, or nil when limit is 0 (disabled). Call
 // close to stop the watchdog goroutine.
 func newMemGuard(limit uint64) *memGuard {
@@ -47,6 +83,8 @@ func newMemGuard(limit uint64) *memGuard {
 	g := &memGuard{
 		limit:     limit,
 		threshold: limit / 10 * 9, // 90%, computed without overflow
+		sample:    readHeapObjects,
+		collect:   collectGarbage,
 		runtimes:  make(map[*goja.Runtime]struct{}),
 		stop:      make(chan struct{}),
 	}
@@ -86,7 +124,6 @@ func (g *memGuard) close() {
 // whenever the live heap exceeds the threshold. It idles cheaply when nothing is
 // registered.
 func (g *memGuard) watch() {
-	sample := []metrics.Sample{{Name: heapObjectsMetric}}
 	ticker := time.NewTicker(memGuardSampleInterval)
 	defer ticker.Stop()
 	for {
@@ -100,16 +137,26 @@ func (g *memGuard) watch() {
 			if n == 0 {
 				continue
 			}
-			metrics.Read(sample)
-			if sample[0].Value.Kind() != metrics.KindUint64 {
-				continue
+			if g.overLimit() {
+				g.interruptAll()
 			}
-			if sample[0].Value.Uint64() <= g.threshold {
-				continue
-			}
-			g.interruptAll()
 		}
 	}
+}
+
+// overLimit reports whether the live heap is over the threshold. The gauge
+// counts objects the collector has not swept yet, and a long-lived server lets
+// garbage pile up well past the threshold: main sets the GC soft limit at twice
+// the guard's, so a collection may not be due until then. A reading over the
+// threshold is therefore confirmed after a forced collection, and only a heap
+// that is still over it interrupts anything (ADR 0003, 2026-11-28 amendment).
+func (g *memGuard) overLimit() bool {
+	if v, ok := g.sample(); !ok || v <= g.threshold {
+		return false
+	}
+	g.collect()
+	v, ok := g.sample()
+	return ok && v > g.threshold
 }
 
 // interruptAll arms an interrupt on every registered runtime. The interrupt is

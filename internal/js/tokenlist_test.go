@@ -40,3 +40,19 @@ func TestRelList(t *testing.T) {
 			typeof document.createElement('div').relList].join(',');`,
 		"true,true,false,false,preload x,2,true,undefined")
 }
+
+// supports() answers from the attribute's supported tokens where it defines
+// any, and throws a TypeError where it defines none. Ad scripts feature-test
+// iframe.sandbox this way; the throw used to land in js_errors for every one.
+func TestReflectedTokenListSupports(t *testing.T) {
+	wantJS(t, `<p></p>`, `
+		var f = document.createElement('iframe'), l = document.createElement('link'),
+			s = document.createElement('script'), st = document.createElement('style'), o = document.createElement('output');
+		var out = [f.sandbox.supports('allow-scripts'), f.sandbox.supports('ALLOW-SAME-ORIGIN'), f.sandbox.supports('allow-everything'),
+			l.blocking.supports('render'), s.blocking.supports('render'), st.blocking.supports('parse')];
+		[l.sizes, o.htmlFor].forEach(function (list) {
+			try { list.supports('any'); out.push('no throw'); } catch (x) { out.push(x instanceof TypeError); } });
+		f.sandbox.add('allow-forms');
+		out.push(f.getAttribute('sandbox'));
+		return out.join(',');`, "true,true,false,true,true,false,true,true,allow-forms")
+}

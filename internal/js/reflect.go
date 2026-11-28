@@ -238,6 +238,23 @@ func parseReflSpec(tok string, enums map[string]*reflEnumDef) reflSpec {
 // `'loading' in HTMLImageElement.prototype`).
 var reflectEager = []string{"Element", "HTMLElement", "HTMLScriptElement", "HTMLImageElement", "HTMLLinkElement", "HTMLIFrameElement"}
 
+// reflTokenSupport are the supported tokens of the reflected token lists that
+// define any, by attribute (each name means the same on every element that
+// has it): what supports() answers from. The others (link.sizes,
+// output.htmlFor) define none, and their supports() throws a TypeError, as
+// specified. Ad and embed scripts feature-test iframe.sandbox this way before
+// building a frame.
+var reflTokenSupport = map[string]map[string]bool{
+	"sandbox": {
+		"allow-downloads": true, "allow-forms": true, "allow-modals": true, "allow-orientation-lock": true,
+		"allow-pointer-lock": true, "allow-popups": true, "allow-popups-to-escape-sandbox": true,
+		"allow-presentation": true, "allow-same-origin": true, "allow-scripts": true,
+		"allow-top-navigation": true, "allow-top-navigation-by-user-activation": true,
+		"allow-top-navigation-to-custom-protocols": true,
+	},
+	"blocking": {"render": true},
+}
+
 // reflectParent names the interface whose attributes an interface inherits and
 // which must therefore be installed with it.
 var reflectParent = map[string]string{"HTMLVideoElement": "HTMLMediaElement", "HTMLAudioElement": "HTMLMediaElement"}
@@ -366,7 +383,7 @@ func (b *bridge) reflectGet(n *html.Node, s *reflSpec) goja.Value {
 		}
 		return vm.ToValue(getAttr(n, s.attr))
 	case reflTokens:
-		return b.tokenListFor(n, s.attr, nil)
+		return b.tokenListFor(n, s.attr, reflTokenSupport[s.attr])
 	}
 	return b.reflectSpecialGet(n, s)
 }
@@ -576,6 +593,9 @@ func (b *bridge) reflectSpecialSet(n *html.Node, s *reflSpec, v goja.Value) {
 		b.setAttrMut(n, strings.ToLower(s.idl), v.String())
 	case "selected":
 		on := v.ToBoolean()
+		if sel := enclosingSelect(n); sel != nil {
+			b.noteDefault(sel)
+		}
 		if on {
 			// Selecting an option of a single-choice <select> deselects the rest.
 			if sel := enclosingSelect(n); sel != nil && !hasAttr(sel, "multiple") {

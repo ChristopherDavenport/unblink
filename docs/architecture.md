@@ -413,8 +413,8 @@ Dependency direction: `page` → capability packages (`fetch`/`ratelimit`/`dom`/
     Chrome is excluded from the denominator so a real article is never
     penalised for the site's menus, sidebar or footer.
   - **Render-collapse guard (ADR 0023).** A one-shot render that leaves under a
-    tenth of a substantial server-rendered page's content text is discarded and
-    the server's document restored (`internal/browser/collapse.go`); the result
+    tenth of a substantial server-rendered page's content text, and under 512
+    bytes of it, is discarded and the server's document restored (`internal/browser/collapse.go`); the result
     reports `render_discarded`. Live session runtimes are never swapped.
   - **Touching inline elements are separate text (`dom.SeparateInlineSiblings`).**
     `<span>Jan</span><span>Mar</span>` is laid out apart by CSS (flex/grid items,
@@ -777,7 +777,9 @@ Dependency direction: `page` → capability packages (`fetch`/`ratelimit`/`dom`/
   is re-pointed at `crypto/rand`. **Held open at the time**: the full-WHATWG `URL` upgrade (only on a
   demonstrated break) — the WPT `url/` run later demonstrated one, and the native parser
   shipped in v0.23.0 (see the WPT entry below). **Deferred**: `adoptedCallback` (cross-document adoption) and
-  `CompressionStream` (needs a Go codec).
+  `CompressionStream` (needs a Go codec). `CompressionStream`/`DecompressionStream` shipped
+  later, once angular.dev needed one: a Go codec per stream, its decompressed output charged to
+  the `--js-max-bytes` budget (`internal/js/compression.go`).
 
 - **Phase 26 — Tier 3 crash-avoidance stubs (see `docs/web-api-priorities.md`).** ✅ Flips the
   niche surface from "leave undefined until a page crashes" to **proactive inert stubs**, all in
@@ -1060,9 +1062,14 @@ other element has a size, and a detached `<html>`/`<body>` (DOMParser,
 with height (a scroll-spy, a sticky header) somewhere to stop: with every rect zero
 such a walk ran off the top of the tree into `document`, which has no
 `getBoundingClientRect`, and the thrown error took a hydrated page down to its error
-boundary. Scrolling is a no-op everywhere (`scrollTo`/`scroll`/`scrollBy`/
-`scrollIntoView` exist on elements and the window; `scrollTop`/`scrollLeft` accept a
-write and stay 0). Shadow DOM is **encapsulated
+boundary. Scrolling moves positions, not boxes (`internal/js/scroll.go`):
+`scrollTo`/`scroll`/`scrollBy` on the window or an element and `scrollTop`/`scrollLeft` writes move a
+position the page reads back (`scrollY`, `pageYOffset`, `scrollTop`) and fire one
+`scroll` event in the next animation frame, unclamped because there is no scroll
+range; `scrollIntoView` is still a no-op. `interact event=scroll` steps the page or
+an element down a viewport (wheel, then `scroll`/`scrollend`, then the page's
+IntersectionObservers see their targets leave and re-enter view), which is what
+infinite-scroll lists load more on. Shadow DOM is **encapsulated
 and composed** (Phase 23, ADR 0005): each shadow root is a detached subtree — page-JS
 `document.querySelector` respects the boundary — and a compose pass flattens it,
 resolving `<slot>` distribution, into the light tree so extraction still sees
@@ -1240,7 +1247,10 @@ fragment `templateContent` hands out; `cloneTree` copies that fragment on a
 deep clone and `withTemplateContents` puts it back for the duration of an
 `innerHTML`/`outerHTML` serialization. `<template shadowrootmode>` is left in
 place for the extraction-side composer. New code that parses markup into nodes
-page JS can reach must call `sealTemplates` on the result.
+page JS can reach must call `sealTemplates` on the result; `parseMarkup`
+(`internal/js/domapi.go`, behind the `outerHTML` setter and
+`insertAdjacentHTML`) does, and also marks each parsed `<script>` already
+started, so a script that arrives as markup is never run or fetched.
 
 **Named access** (`internal/js/formnamed.go`): `form.fieldname`, `form[0]`,
 `form.elements.fieldname` (`HTMLFormControlsCollection`; `RadioNodeList` with a

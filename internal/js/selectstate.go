@@ -90,6 +90,7 @@ func selectValue(sel *html.Node) string {
 
 // setSelected marks exactly the options keep() accepts, recording mutations.
 func (b *bridge) setSelected(sel *html.Node, keep func(i int, o *html.Node) bool) {
+	b.noteDefault(sel)
 	for i, o := range selectOptions(sel) {
 		want := keep(i, o)
 		if want == hasAttr(o, "selected") {

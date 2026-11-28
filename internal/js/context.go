@@ -82,6 +82,12 @@ type LiveContext interface {
 	// Dispatch fires one synthetic DOM event and settles, honoring any wait
 	// condition carried on the action.
 	Dispatch(ctx context.Context, action Action) (DispatchResult, error)
+	// DispatchBatch performs several actions in order as one operation, with a
+	// settle after each; cond (if non-nil) is waited for after the last.
+	DispatchBatch(ctx context.Context, actions []Action, cond *WaitCondition, waitTimeout time.Duration) (BatchResult, error)
+	// Wait lets the page run until cond holds and the page settles, or timeout
+	// elapses (0: the context's budget), and reports whether cond held.
+	Wait(ctx context.Context, cond WaitCondition, timeout time.Duration) (bool, error)
 	// Snapshot serializes the current live DOM to HTML bytes plus the DOM
 	// mutation version the bytes correspond to (both captured in one on-loop
 	// job, atomic with respect to JS/timer mutations).
@@ -104,6 +110,16 @@ type DispatchResult struct {
 	Matched bool
 	WaitMet bool
 	Errors  []string
+	// ActionErr is why the action could not be performed (no focused element, no
+	// option matching the value); nothing was dispatched. Empty on success.
+	ActionErr string
+	// Scrolled counts the scroll steps that moved (Action.Scrolled).
+	Scrolled int
+	// Dialogs are the alert/confirm/prompt calls the page made since the
+	// previous operation (or since it loaded), capped; DialogsDropped counts
+	// the rest.
+	Dialogs        []Dialog
+	DialogsDropped int
 }
 
 // Context is the concrete LiveContext: a long-lived goja runtime + event loop +
@@ -189,6 +205,9 @@ func (e *Engine) Open(ctx context.Context, doc *html.Node, base *url.URL, env En
 			*env.Diag = b.collectDiagnostics()
 			b.fillCaptureLogs(env.Diag) // best-effort: the request/console log so far
 		}
+		// Dialogs raised while the page loaded belong to the load (Diag), not to
+		// the first operation, which reports only its own.
+		b.drainDialogs()
 		c.bridge = b
 	})
 	if err != nil {
@@ -317,6 +336,16 @@ func (c *Context) Dispatch(ctx context.Context, action Action) (DispatchResult, 
 	if action.WaitFor != "" || action.WaitText != "" {
 		cond = &WaitCondition{Selector: action.WaitFor, Text: action.WaitText}
 	}
+	if action.Times > 1 {
+		// Repetitions settle in between, which is what a batch does.
+		br, err := c.DispatchBatch(ctx, acts, cond, action.WaitTimeout)
+		res := DispatchResult{WaitMet: br.WaitMet, Errors: br.Errors, Dialogs: br.Dialogs, DialogsDropped: br.DialogsDropped}
+		if len(br.Steps) > 0 {
+			st := br.Steps[0]
+			res.Matched, res.ActionErr, res.Scrolled = st.Matched, st.Err, st.Scrolled
+		}
+		return res, err
+	}
 	var st settleStats
 	var before int
 	// matched is written on the loop and read here: when run returns early (the
@@ -324,16 +353,25 @@ func (c *Context) Dispatch(ctx context.Context, action Action) (DispatchResult, 
 	// runActions, so the result is handed over atomically rather than read out of
 	// the action it is still writing.
 	var matched atomic.Bool
-	err := c.run(ctx, true, cond, &st, func(*goja.Runtime) {
+	var scrolled atomic.Int32
+	var actionErr atomic.Pointer[string]
+	err := c.runBudget(ctx, c.budget(action.WaitTimeout), true, cond, &st, func(*goja.Runtime) {
 		// Each dispatch is one agent action; give it a fresh download budget so a
 		// long-lived live session isn't starved by a cumulative cap (the one-shot
 		// render path gets a new transport per call, so this only matters here).
 		c.bridge.resetTransportBudget()
 		before = len(c.bridge.diagErrors)
+		c.bridge.dialogPolicy = action.Dialogs
 		c.bridge.runActions(acts)
 		matched.Store(acts[0].Matched)
+		scrolled.Store(int32(acts[0].Scrolled))
+		e := acts[0].Err
+		actionErr.Store(&e)
 	})
-	res := DispatchResult{Matched: matched.Load(), WaitMet: st.met}
+	res := DispatchResult{Matched: matched.Load(), WaitMet: st.met, Scrolled: int(scrolled.Load())}
+	if e := actionErr.Load(); e != nil {
+		res.ActionErr = *e
+	}
 	// Read errors recorded during the dispatch + settle window on the loop (which
 	// serializes with the settle above). Best-effort: a failure here loses only
 	// diagnostics, never the dispatch outcome.
@@ -341,8 +379,28 @@ func (c *Context) Dispatch(ctx context.Context, action Action) (DispatchResult, 
 		if n := len(c.bridge.diagErrors); n > before {
 			res.Errors = append(res.Errors, c.bridge.diagErrors[before:n]...)
 		}
+		res.Dialogs, res.DialogsDropped = c.bridge.endDialogs()
 	})
 	return res, err
+}
+
+// Wait holds a settle open on the live page, with no action, until cond holds
+// (or the budget elapses): a read of a session's current page that asks for
+// wait_for/wait_text gives the page's own timers and fetches the time to deliver.
+func (c *Context) Wait(ctx context.Context, cond WaitCondition, timeout time.Duration) (bool, error) {
+	var st settleStats
+	err := c.runBudget(ctx, c.budget(timeout), true, &cond, &st, func(*goja.Runtime) {})
+	return st.met, err
+}
+
+// budget is the settle budget for one operation: the context's default, or a
+// caller's override capped like a render's (maxRenderBudget) so a wait_timeout
+// cannot hold the session's runtime indefinitely.
+func (c *Context) budget(override time.Duration) time.Duration {
+	if override <= 0 {
+		return c.timeout
+	}
+	return min(override, maxRenderBudget)
 }
 
 // Snapshot serializes the live document tree to HTML bytes on the loop
@@ -423,6 +481,26 @@ func (c *Context) Close() {
 // (with an optional wait condition + met out-param), under a wall-clock cap enforced
 // via vm.Interrupt. Operations are serialized.
 func (c *Context) run(ctx context.Context, waitSettle bool, cond *WaitCondition, stats *settleStats, fn func(vm *goja.Runtime)) error {
+	return c.runBudget(ctx, c.timeout, waitSettle, cond, stats, fn)
+}
+
+// runBudget is run with an explicit settle budget (the hard cap follows it).
+func (c *Context) runBudget(ctx context.Context, budget time.Duration, waitSettle bool, cond *WaitCondition, stats *settleStats, fn func(vm *goja.Runtime)) error {
+	return c.runJob(ctx, budget, func(vm *goja.Runtime, done func()) {
+		fn(vm)
+		if waitSettle {
+			settlePoll(vm, c.loop, c.bridge, budget, cond, stats, done)
+		} else {
+			done()
+		}
+	})
+}
+
+// runJob runs one operation on the loop goroutine: job starts there and must
+// call done exactly once — at once, or later from a loop callback (a settle's
+// close), which lets one operation chain several settles. budget bounds the
+// whole operation (plus settleGrace) via vm.Interrupt. Operations are serialized.
+func (c *Context) runJob(ctx context.Context, budget time.Duration, job func(vm *goja.Runtime, done func())) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.runaway.Load() {
@@ -459,12 +537,7 @@ func (c *Context) run(ctx context.Context, waitSettle bool, cond *WaitCondition,
 		c.opSeq++
 		vm.ClearInterrupt()
 		c.wdMu.Unlock()
-		fn(vm)
-		if waitSettle {
-			settlePoll(vm, c.loop, c.bridge, c.timeout, cond, stats, closeDone)
-		} else {
-			closeDone()
-		}
+		job(vm, closeDone)
 	})
 	if !scheduled {
 		if c.runaway.Load() {
@@ -496,7 +569,7 @@ func (c *Context) run(ctx context.Context, waitSettle bool, cond *WaitCondition,
 		return errContextClosed
 	}
 
-	hard := time.NewTimer(c.timeout + settleGrace)
+	hard := time.NewTimer(budget + settleGrace)
 	defer hard.Stop()
 	select {
 	case <-stop:

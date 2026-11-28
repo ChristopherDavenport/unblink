@@ -11,13 +11,27 @@ import (
 var (
 	mdLinkTarget = regexp.MustCompile(`\]\([^)\s]*(?:\s+"[^"]*")?\)`)
 	bareURL      = regexp.MustCompile(`https?://\S+`)
+	// imagePlaceholder is what internal/emit's DefangImages leaves of an image:
+	// "[image]", "[image: alt]", "[image: url]", "[image: alt — url]".
+	imagePlaceholder = regexp.MustCompile(`\[image(?:: [^\]\n]*)?\]`)
+	// olMarker is an ordered-list item marker at the start of a line. A number
+	// that is the line's own text is escaped by the emitter ("1\. Intro"), so
+	// it does not match.
+	olMarker = regexp.MustCompile(`(?m)^[ \t]*\d+\.[ \t]`)
 )
 
-// stripMarkdown removes what Markdown adds that a browser's innerText never
-// shows — link and image targets, bare URLs — so they don't count as junk.
-// Remaining syntax characters are punctuation and fall out in tokenize.
+// stripMarkdown removes what the tool's output adds that a browser's innerText
+// never shows, so it neither costs recall nor counts as junk: link and image
+// targets, bare URLs, unblink's image placeholders (alt text included —
+// innerText has no alt text either) and ordered-list numbers (CSS markers, not
+// text). Remaining syntax characters are punctuation and fall out in tokenize.
+// It runs on a tool's output only, never on the oracle. For output that does
+// not escape a literal number at the start of a line (another tool's plain
+// text), that number is dropped too, which can only cost that tool recall.
 func stripMarkdown(md string) string {
+	md = imagePlaceholder.ReplaceAllString(md, " ")
 	md = mdLinkTarget.ReplaceAllString(md, "] ")
+	md = olMarker.ReplaceAllString(md, " ")
 	return bareURL.ReplaceAllString(md, " ")
 }
 

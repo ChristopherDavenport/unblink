@@ -57,6 +57,7 @@ func TestMutationAPIsBumpDOMVersion(t *testing.T) {
 	}{
 		{"textContent", "el.textContent = 'x';"},
 		{"innerHTML", "el.innerHTML = '<b>x</b>';"},
+		{"outerHTML", "el.firstChild.outerHTML = '<b>x</b>';"},
 		{"appendChild", "el.appendChild(document.createElement('span'));"},
 		{"removeChild", "el.removeChild(el.firstChild);"},
 		{"insertBefore", "el.insertBefore(document.createElement('i'), el.firstChild);"},

@@ -3,6 +3,336 @@
 All notable changes are recorded here. Earlier history lives in the phase log of
 [docs/architecture.md](docs/architecture.md).
 
+## v0.27.0 — 2026-11-28
+
+### Security
+
+- **Untrusted page JavaScript could read an HttpOnly cookie.** Affected versions:
+  v0.16.0 (the first public release) through v0.26.0. The cookie jar recorded
+  HttpOnly as a set of names per domain, and any write of the same name without
+  HttpOnly removed the name from it, including a write from `document.cookie`.
+  A page that ran `document.cookie = "sid=x; path=/elsewhere"` could then read
+  the server's HttpOnly `sid` through `document.cookie` and send it to any
+  origin; a same-path write could also overwrite or delete it. It needed
+  JavaScript rendering (the default) and hostile script on a page of the
+  cookie's site (a third-party script the page includes is enough);
+  `--disable-js` was not affected. HttpOnly is now recorded on
+  each stored cookie, and `document.cookie` follows RFC 6265bis: a read hides
+  exactly the HttpOnly cookies the page's URL sees (a same-named cookie on
+  another path stays visible), and a write is ignored when it carries
+  `HttpOnly` or would replace or delete an HttpOnly cookie with the same name,
+  domain and path. A server's `Set-Cookie` can still replace one.
+
+### Added
+
+- **`CompressionStream` and `DecompressionStream`.** They were left out until a
+  page needed one, and angular.dev's bundle does: `DecompressionStream is not
+  defined` was the `angular-home` corpus page's script error. Both support
+  `gzip`, `deflate` and `deflate-raw` as TransformStreams over Go's codecs; any
+  other format is a TypeError. Decompression runs chunk by chunk, so input split
+  into single bytes decodes the same as one chunk, and corrupt data, a truncated
+  stream or bytes after its end error the stream with a TypeError, as the spec
+  requires. Page JS chooses the input, so decompressed output is charged to the
+  `--js-max-bytes` budget and one stream stops at 64 MiB: a decompression bomb
+  errors the stream and is reported in `js_errors` instead of filling the heap.
+  A `TransformStream`'s `transformer.cancel` now runs when its readable side is
+  cancelled or its writable side aborted. On `angular-home` the next error is
+  `WebAssembly is not defined`, so its recall is unchanged (0.724).
+
+- **`interact` can wait for the result of its action.** New `wait_for` (CSS
+  selector), `wait_text` and `wait_timeout` parameters, the same as `read`'s,
+  hold the settle after the event open until the selector resolves or the text
+  appears, and the result reports `wait_met`. Without them, a result that
+  arrives after the page goes quiet (a debounced search, a polled job status)
+  was missing from the summary and the agent had to guess when to read again.
+
+- **`forms` lists fields outside any form, and every field has a label and a
+  selector.** A login or search box a script renders without a `<form>` was
+  only visible in `raw_html`: `controls` skips text inputs, selects,
+  checkboxes and textareas, and `forms` walked `<form>` elements only. The
+  `forms` result now carries `formless_fields` (capped at 200, with
+  `formless_total` and `formless_truncated`), and `browse` counts them as
+  `counts.formless_fields`. Each field, in a form or not, has a `label` (its
+  accessible name from `aria-labelledby`, `aria-label`, `<label for>` or a
+  wrapping `<label>`, `title`, then `placeholder`) and a `selector` the
+  `interact` tool takes. Fill a formless field with `interact`; `submit_form`
+  still submits only real forms and now says so when a page has none. Hidden
+  inputs get no label or selector and are left out of `formless_fields`.
+
+- **`controls` can find one control by name, role or kind.** New optional
+  `text` (a case-insensitive substring of the control's accessible name),
+  `role` (the ARIA role: the `role` attribute, else `button` for native
+  buttons and submit/reset inputs, `tab` for tabs) and `kind` filters narrow
+  the list, so asking for the Sign in button returns its selector instead of
+  every control on the page. `total` counts every match when the list is cut
+  at its cap, and an unknown `kind` is an error listing the valid ones.
+
+- **`interact` types, presses key chords and clicks like a user.** `event=type`
+  focuses the target and types `value` one key at a time (at most 2048
+  characters), each key firing keydown, keypress, beforeinput, the edit at the
+  control's caret and input, then keyup, in Chromium's order; `clear` empties
+  the field first and `press_enter` presses Enter after. `keys` sends a
+  sequence of key presses, each a key name, a character or a chord such as
+  `Control+a` or `Shift+Tab` (at most 256): Backspace and Delete edit the
+  field, Control+a selects its text, and a canceled keydown or beforeinput
+  leaves it alone. `modifiers` holds Shift, Control, Alt or Meta across the
+  action and sets the modifier flags on its mouse and keyboard events. New
+  events `dblclick` (two presses, then dblclick) and `contextmenu` (a
+  right-button press). A keyboard action with no `selector` goes to the focused
+  element, and is an error when nothing has focus. A `<select>` value now also
+  matches an option's visible text (exact, then trimmed and case-insensitive),
+  `values` selects several options of a `<select multiple>`, and a value that
+  matches no option is an error instead of clearing the selection.
+  Autocompletes that listen for keyup or per-key input never saw the one-shot
+  `event=input` write, and a shortcut such as Control+Enter could not be sent.
+  A typed field fires `change` when the edit is committed, on Enter or when
+  focus leaves it, not per key.
+
+- **`interact` runs several actions in one call.** New `actions` takes up to
+  20 actions, each with the single-action fields (`selector`, `event`,
+  `value`, `values`, `key`, `keys`, `modifiers`, `clear`, `press_enter`), and
+  runs them in order on the live page as one operation. Each action settles
+  before the next runs (at most a second; an idle page closes in
+  milliseconds), so a field or button a re-render adds is there for the action
+  that needs it, and `wait_for`/`wait_text` apply after the last. The batch
+  stops at the first action whose selector matches nothing or that cannot run,
+  and after one that requests a navigation; the result's `actions` lists each
+  attempted action as `{index, matched, error, navigated}`. Filling a form took
+  one round trip per field; passing `actions` with the single-action fields is
+  an error.
+
+- **`interact` reports the page's alert, confirm and prompt dialogs, and can
+  dismiss them.** The dialogs were answered silently (confirm with OK, prompt
+  with Cancel), so an agent could not tell that a click had passed an "Are you
+  sure?" or that a page had asked for input. `interact` now returns `dialogs`,
+  each call in order as `{type, message, default, accepted, response}` (at most
+  20, with `dialogs_truncated` counting the rest), and `read`/`browse` return
+  the ones raised while the page loaded. New `dialog` (`accept` or `dismiss`)
+  and `prompt_text` parameters answer them for one call, batch included:
+  `dismiss` makes confirm return false and prompt null, `prompt_text` is what
+  a prompt returns, and `accept` makes a prompt return its default value.
+  Without them the answers are as before.
+
+- **`interact` says what the action changed.** The result had only
+  `changed: true`, so an agent compared two summaries to learn that a menu had
+  opened or a checkbox was now checked. New `diff` lists the controls, links,
+  form fields and headings the action `added` and `removed` (each as `{id,
+  kind, text, selector}`, links with `href`), the state `changed` on those
+  still there (`{…, field, before, after}` for checked, expanded, pressed,
+  selected, disabled, invalid and value; a password's value is never shown),
+  and `text`: how many text blocks appeared and went, quoting the first three
+  new ones. Each list holds at most 25 entries, with `truncated` counting the
+  rest; a batch's diff spans the whole batch, and `diff` is absent when nothing
+  it lists changed. Fields are matched by type, name and label rather than
+  their id, which hashes the value being typed.
+
+- **`interact` scrolls, so infinite-scroll lists load more.** Scrolling did
+  nothing: `window.scrollTo` and `el.scrollTop =` were no-ops, every scroll
+  position stayed 0 and no scroll event ever fired, so a feed that loads its
+  next page on scroll showed only the first. `event=scroll` scrolls the page,
+  or the `selector`'s element, down one viewport height (720px): a wheel event
+  first (a non-passive wheel listener that cancels it stops the step; window
+  and body listeners are passive by default), then `scroll` and `scrollend`,
+  then the page's IntersectionObservers see their targets leave and come back
+  into view, which is how a sentinel-driven list asks for more. `times` (1–20)
+  repeats the step with a settle after each, so each page loads before the
+  next scroll, and `scrolled` counts the steps that moved. Scripts' own
+  scrolls now move a position they can read back (`scrollY`, `pageYOffset`,
+  `scrollTop`) and fire one `scroll` event in the next animation frame, which,
+  like a `requestAnimationFrame` loop, cannot hold the settle open. There is
+  still no layout: element sizes are zero and positions are not clamped to a
+  scroll range, so a page that decides what to load from real element
+  geometry will not respond.
+
+- **`requests` filters by URL and status, and `cookies` handles every
+  attribute.** `requests` takes `url_contains` (case-insensitive), `status_min`
+  and `status_max` (inclusive; a request with no response has no status and
+  is left out) and `failed_only` (no response at all), alongside `types`, and
+  returns at most 500 entries, with `matched` counting the rest. `cookies
+  action=set` takes `domain`, `path`, `expires` (RFC 3339) or `max_age`,
+  `secure`, `http_only` and `same_site`, checked the way a browser would
+  accept them from the URL's server: a domain must be the host or a parent of
+  it and not a public suffix, a Secure cookie needs https, and SameSite=None
+  needs Secure; one bad entry fails the call with the reason and stores
+  nothing. Previously only name and value reached the jar. `list` now shows
+  each cookie's domain, `host_only`, path, `secure`, `http_only`, `same_site`
+  and `expires`, HttpOnly cookies included (page JavaScript still cannot see
+  them), and `clear` takes `names` to remove only those. SameSite is recorded
+  and listed, not applied to requests.
+
+### Changed
+
+- **The corpus harness no longer replays prefetches as empty scripts, nor
+  scores Markdown the browser never shows.** Chromium records a
+  `<link rel=prefetch>` as a completed response with an empty body; when the
+  page later loaded the same URL, replay could answer it with those zero bytes
+  (`vue-realworld` lost its route chunks and scored 0.113; it now scores 0.812).
+  A GET recorded both empty and with a body is now answered from the body. The
+  scorer also drops unblink's `[image: …]` placeholders and ordered-list numbers
+  from a tool's output before tokenising, since Chromium's `innerText` shows
+  neither; the oracle is untouched. Over the 113 captured pages mean recall
+  rose from 0.923 to 0.939 and no page's score fell (`tagesschau` 0.918 to
+  0.973, `lit-docs` 0.948 to 0.974). Earlier corpus numbers are not comparable
+  with later ones.
+
+### Fixed
+
+- **Timers due at the same time now run in the order they were scheduled.**
+  goja's event loop arms a separate native timer for each `setTimeout` and they
+  race, so three `setTimeout(fn, 0)` could run c, a, b — and from one render to
+  the next in a different order. XenForo queues each `XF.ready` callback that way
+  and booted with its config missing (the `freebsd-forums` corpus page scored
+  between 0.559 and 0.926 depending on the race). The timer wrapper now keeps
+  every pending timeout, interval tick and queued task (`setImmediate`,
+  `postMessage`, `MessageChannel`) in one queue ordered by due time, then
+  scheduling order, and each native timer runs the head of that queue. One
+  callback still runs per task, so microtasks drain between any two. Intervals
+  are now re-armed one tick at a time in the same queue. `clearTimeout` and
+  `clearInterval` share one id space, as in browsers.
+
+- **Exceptions thrown by custom element reactions and observer callbacks are
+  now reported.** A throwing `connectedCallback`, `disconnectedCallback`,
+  `attributeChangedCallback`, custom element constructor, form-associated
+  callback or `MutationObserver` callback was silently
+  discarded, so a component that never rendered left no trace in `js_errors`.
+  They now go where an uncaught error in an event listener goes:
+  `window.onerror` and `error` listeners first, then `js_errors` unless a
+  handler took responsibility. The engine still carries on with the next
+  callback. This is how the `lit-docs` corpus page's missing code editor
+  became visible: Lit's `createRenderRoot` throws on shadow roots without
+  `adoptedStyleSheets`.
+
+- **Shadow roots have `adoptedStyleSheets`, and each document has its own.**
+  Only `Document.prototype` carried the property, as a single array shared by
+  every document. A component that reads its shadow root's list before
+  assigning it (lit.dev's playground editor does
+  `root.adoptedStyleSheets = [...styles, ...root.adoptedStyleSheets]`) threw
+  and never rendered. Documents and shadow roots now each get their own list,
+  created on first read, and assigning stores a copy of the sequence. It
+  is still only a store: nothing is cascaded. The `lit-docs` corpus page's
+  recall rose from 0.873 to 0.948.
+
+- **`outerHTML` can be assigned.** The property was getter-only, so in strict
+  mode `el.outerHTML = html` threw a TypeError. docsify mounts that way and
+  never loaded its content (the `docsify-home` and `docsify-quickstart` corpus
+  pages scored 0.000; they now score 0.893 and 0.979). The setter follows the
+  spec: the element is replaced by the parsed markup, using its parent as the
+  parsing context (a `<body>` when the parent is a fragment or a shadow root);
+  a detached element is left alone, and one whose parent is the document throws
+  `NoModificationAllowedError`. Observers see the change and custom elements in
+  the markup upgrade, as with `innerHTML`. A `<script src>` that arrives as
+  markup, through `outerHTML`, `innerHTML` or `insertAdjacentHTML`, is no longer
+  fetched when it is inserted or moved: `insertAdjacentHTML` used to load one,
+  where a browser never runs a script created by the fragment parser.
+
+- **The JS memory guard no longer interrupts healthy renders because of
+  garbage.** It read a heap gauge that counts objects not yet swept, and a
+  long-running server, whose GC soft limit is twice the guard's, carries enough
+  garbage to cross the guard's threshold. Renders were then interrupted with "JS
+  memory limit exceeded" (seen on `material-angular` and `owid-life-expectancy`
+  in a long corpus comparison). The guard now forces a collection when the
+  gauge crosses the threshold, at most once per quarter second for the whole
+  process, and interrupts only if the heap is still over it (ADR 0003
+  amendment).
+
+- **The render-collapse guard no longer discards a page whose own scripts
+  shorten it to a real summary.** githubstatus.com's jQuery replaces 15 KB of
+  incident history with a 941-byte status summary, under a tenth of the
+  server's text, so the guard returned the server's HTML (corpus recall 0.361;
+  0.990 with the render kept). A render is now discarded only when it also
+  leaves under 512 bytes of content text. The real collapses in the corpus left
+  57 and 96 bytes and are still discarded. The margin is thin and is spelled
+  out in the ADR 0023 amendment.
+
+- **Three sources of false `js_errors` are gone.** `supports()` threw a
+  TypeError on every reflected token list, because none had a set of supported
+  tokens; `iframe.sandbox` now answers for the `allow-*` keywords and the
+  `blocking` lists of `<link>`, `<script>` and `<style>` for `render`, while
+  `link.sizes` and `output.htmlFor`, which define none, still throw as
+  specified. AdSense's `show_ads_impl.js` raised it on `caniuse-grid`, and
+  scripts on `githubstatus` and `csstricks-flexbox` did too; all three are gone
+  on the corpus. An empty inline `<script>` (classic,
+  module or import map) is skipped before CSP looks at it, as in a browser,
+  instead of being reported as a CSP violation; a script of whitespace is still
+  checked; this was the CSP error on `lit-home` and `lit-docs`. The IndexedDB
+  stand-in's transactions now have `objectStoreNames`, which Dexie reads.
+
+- **`cookies action=clear` removes every cookie the URL sees.** It expired each
+  visible name at `Path=/` on the URL's host, but the jar keys a cookie by domain,
+  path and name, so a cookie set with `Path=/app` or `Domain=<parent>` was a
+  different entry and survived, while `cleared` counted it as removed. The jar now
+  records the key each cookie is stored under and the clear deletes those exact
+  entries; cookies the URL cannot see (another path, a Secure cookie over plain
+  http, the parent domain's own host-only cookie) are kept. `cleared` is the
+  number actually removed.
+
+- **`read` with a session and `wait_for`/`wait_text` but no `url` now waits.**
+  It returned a snapshot of the session's current page at once, and `wait_met`
+  described the earlier navigation's wait. It now waits on the page's live
+  JavaScript runtime, opening it if no `interact` had yet, and reports this
+  call's `wait_met`.
+
+- **`wait_text` is met only by text on the page.** The condition matched the
+  document's whole text content, so the script that would later render the text
+  (or a `hidden` or `display:none` element holding it) satisfied the wait
+  immediately and the read returned before the content existed.
+
+- **Enter in a `<textarea>` inserts a line break instead of submitting the
+  form.** `interact` treated Enter on any control inside a form as implicit
+  submission; a browser submits only from an `<input>`. A printable key's
+  `keypress` now also fires before the character is inserted, not after, and
+  a script that assigns `.value` moves the caret to the end of the new value.
+
+- **A click on a submit button submits the form.** Activation behaviour covered
+  only checkboxes, radio buttons and labels, so `interact` clicking "Sign in" or
+  `button.click()` fired the click and nothing else. An uncanceled click on a
+  submit button (a `<button>` of the default type, `<input type=submit|image>`,
+  including one outside the form that names it with `form="id"`) now submits
+  its form the way `requestSubmit` does: a `submit` event whose `submitter` is
+  the button, the button's `name=value` and `formaction`/`formmethod`/
+  `formnovalidate`, and the result in `pending_navigation`. A reset button
+  resets the form, restoring native controls to their state before their first
+  change (`form.reset()` used to leave them as they were); a click on a
+  details' `<summary>` toggles it and fires `toggle`. Disabled controls get no
+  mouse events or click. On the keyboard, Enter on a button or link and Space
+  on a button or checkbox click it, Enter in a text field clicks the form's
+  default button when there is one, Tab and Shift+Tab move focus through the
+  page's tab order (positive `tabindex` first; disabled, hidden and
+  `tabindex=-1` elements skipped; one stop per radio group) with blur, focus
+  and the field's pending `change`, and a number field refuses characters that
+  are not part of a number. `requestSubmit(submitter)` takes its argument.
+
+- **A plain-http page could overwrite a Secure cookie.** The jar accepted a
+  Secure cookie from an `http://` response or script, and let one replace,
+  shadow or delete an existing Secure cookie of the same name. It now follows
+  RFC 6265bis: an insecure origin (http other than localhost and loopback)
+  cannot set a Secure cookie, and a cookie it sets is ignored when a live
+  Secure cookie with that name covers its domain and path, whether it comes
+  from `Set-Cookie` or `document.cookie`.
+
+- **A repeated navigation request is reported every time.** A script's
+  `location.href = …` (or a form submission) moved `location` to the target
+  although nothing loaded, so asking for the same URL again looked like a
+  fragment change on the current page and `interact` returned no
+  `pending_navigation`: a second identical search, or a retried submit, went
+  unreported. `location` now keeps describing the loaded document, as in a
+  browser until the new one commits, and only a fragment navigation (the
+  document's own URL with a `#fragment`) stays on the page; even
+  `location.href = location.href` is reported.
+
+- **Enter no longer submits a form of several fields that has no submit
+  button.** HTML submits such a form implicitly only when it has at most one
+  field that blocks implicit submission (a text-like, date/time or number
+  input); `interact` submitted it from any of them.
+
+- **A long session no longer keeps every replaced control alive.** The
+  engine's per-control state (a field's default for form reset, its
+  uncommitted edit, its text selection, a scroll position, a dialog's return
+  value) was held in maps keyed by node until the session's runtime closed, so
+  a page that kept re-rendering its controls grew them without bound. Once a
+  map outgrows its bound, the entries of nodes no longer in the document are
+  dropped.
+
 ## v0.26.0 — 2026-11-28
 
 ### Security

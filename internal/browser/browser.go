@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"path"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -600,6 +601,19 @@ func (r Request) renderOpts() renderOpts {
 	return ro
 }
 
+// withWaitResult returns a copy of p whose diagnostics report this call's wait,
+// leaving the session's stored page (and any earlier navigation's wait) alone.
+func withWaitResult(p *page.Page, met bool) *page.Page {
+	np := *p
+	var d page.RenderDiag
+	if p.RenderDiag != nil {
+		d = *p.RenderDiag
+	}
+	d.WaitRequested, d.WaitMet = true, met
+	np.RenderDiag = &d
+	return &np
+}
+
 // resolve produces the page a request targets, navigating and recording history
 // when a session and URL are given.
 func (b *Browser) resolve(ctx context.Context, req Request) (*page.Page, *session.Session, error) {
@@ -613,12 +627,37 @@ func (b *Browser) resolve(ctx context.Context, req Request) (*page.Page, *sessio
 			if cur == nil {
 				return nil, sess, errNoCurrentPage(req.SessionID)
 			}
+			// A wait on the current page is a wait on its live runtime: without one
+			// there is nothing running to deliver the content, so open it (as the
+			// first interact would) rather than ignore the condition.
+			lc := sess.Live()
+			wait := req.renderOpts().wait
+			if wait != nil && lc == nil && b.liveEngine != nil && cur.Kind == page.KindHTML {
+				var err error
+				if lc, err = b.ensureLive(ctx, sess); err != nil {
+					return nil, sess, err
+				}
+			}
 			// If a live runtime is driving this page, refresh from a fresh snapshot so
 			// reads reflect interactions and background timer/fetch activity.
-			if lc := sess.Live(); lc != nil {
+			if lc != nil {
+				var met bool
+				if wait != nil {
+					var err error
+					met, err = lc.Wait(ctx, *wait, req.WaitTimeout)
+					if errors.Is(err, js.ErrRunaway) {
+						return b.liveStopped(sess, lc), sess, nil
+					}
+					if err != nil {
+						return nil, sess, err
+					}
+				}
 				refreshed, err := b.refreshFromLive(ctx, sess, lc)
 				if err != nil {
 					return nil, sess, err
+				}
+				if wait != nil {
+					refreshed = withWaitResult(refreshed, met)
 				}
 				return refreshed, sess, nil
 			}
@@ -911,6 +950,7 @@ func applyRenderDiag(p *page.Page, diag js.RenderResult, url string) {
 			Method: r.Method, URL: r.URL, Status: r.Status, Failed: r.Failed, Err: r.Err, Type: r.Kind,
 		}
 	}
+	p.RenderDiag.Dialogs, p.RenderDiag.DialogsTruncated = pageDialogs(diag.Dialogs), diag.DialogsDropped
 	p.RenderDiag.Console = make([]page.ConsoleMessage, len(diag.Console))
 	for i, m := range diag.Console {
 		p.RenderDiag.Console[i] = page.ConsoleMessage{Level: m.Level, Text: m.Text}
@@ -997,6 +1037,11 @@ type ReadResult struct {
 	// failed to hydrate is visible here rather than silently thin.
 	Framework string   `json:"framework,omitempty"`
 	JSErrors  []string `json:"js_errors,omitempty"`
+	// Dialogs are the alert/confirm/prompt calls the page made while it loaded,
+	// in order (confirm was accepted, prompt dismissed);
+	// DialogsTruncated counts the calls past the cap.
+	Dialogs          []page.Dialog `json:"dialogs,omitempty"`
+	DialogsTruncated int           `json:"dialogs_truncated,omitempty"`
 
 	// Render saturation: whether the snapshot was taken while the page was still
 	// working. NetPending > 0 means requests were still in flight; RenderBudgetHit
@@ -1038,7 +1083,7 @@ type ReadResult struct {
 // (cached or session) pages are never mutated.
 func (b *Browser) Read(ctx context.Context, req Request, mode string, maxTokens int, cursor string) (*ReadResult, error) {
 	if (req.WaitFor != "" || req.WaitText != "") && b.renderer == nil {
-		return nil, errf(ErrJSRequired, "wait_for/wait_text require JavaScript; start the server with --js")
+		return nil, errf(ErrJSRequired, "wait_for/wait_text require JavaScript, which this server was started without (--disable-js)")
 	}
 	// Reject unknown enum values before fetching anything: a silent fallback to
 	// the default would hand the agent the wrong output with no signal that its
@@ -1204,6 +1249,7 @@ func (b *Browser) Read(ctx context.Context, req Request, mode string, maxTokens 
 		res.PendingNavigation = d.PendingNavigation
 		res.Framework = d.Framework
 		res.JSErrors = capErrors(d.Errors)
+		res.Dialogs, res.DialogsTruncated = d.Dialogs, d.DialogsTruncated
 		res.NetRequests = d.NetRequests
 		res.NetFailed = d.NetFailed
 		res.NetBytes = d.NetBytes
@@ -1298,6 +1344,8 @@ type Counts struct {
 	Images   int `json:"images"`
 	Headings int `json:"headings"`
 	Controls int `json:"controls"`
+	// FormlessFields counts fields outside any form (listed by the forms tool).
+	FormlessFields int `json:"formless_fields,omitempty"`
 }
 
 // PageMetadata groups a page's head metadata into a token-compact object for the
@@ -1342,6 +1390,10 @@ type BrowseResult struct {
 	// rendered (browse/click/submit with render=true) — same contract as read.
 	Framework string   `json:"framework,omitempty"`
 	JSErrors  []string `json:"js_errors,omitempty"`
+	// Dialogs/DialogsTruncated: alert/confirm/prompt calls while the page
+	// loaded — same contract as read.
+	Dialogs          []page.Dialog `json:"dialogs,omitempty"`
+	DialogsTruncated int           `json:"dialogs_truncated,omitempty"`
 	// RenderDiscarded: the JavaScript render lost the server-rendered content, so
 	// this summary describes the server's HTML (ADR 0023) — same contract as read.
 	RenderDiscarded bool `json:"render_discarded,omitempty"`
@@ -1365,11 +1417,12 @@ func summarize(p *page.Page) *BrowseResult {
 		SiteName:    p.Meta.SiteName,
 		Lang:        p.Meta.Lang,
 		Counts: Counts{
-			Links:    len(p.Meta.Links),
-			Forms:    len(p.Meta.Forms),
-			Images:   len(p.Meta.Images),
-			Headings: len(p.Meta.Headings),
-			Controls: len(p.Meta.Controls),
+			Links:          len(p.Meta.Links),
+			Forms:          len(p.Meta.Forms),
+			Images:         len(p.Meta.Images),
+			Headings:       len(p.Meta.Headings),
+			Controls:       len(p.Meta.Controls),
+			FormlessFields: len(p.Meta.FormlessFields),
 		},
 		Excerpt:     excerpt,
 		Outline:     truncateOutline(emit.Outline(p)),
@@ -1384,9 +1437,26 @@ func summarize(p *page.Page) *BrowseResult {
 	if d := p.RenderDiag; d != nil {
 		res.Framework = d.Framework
 		res.JSErrors = capErrors(d.Errors)
+		res.Dialogs, res.DialogsTruncated = d.Dialogs, d.DialogsTruncated
 		res.RenderDiscarded = d.Discarded
 	}
 	return res
+}
+
+// pageDialogs maps the engine's dialog records onto the page model.
+func pageDialogs(ds []js.Dialog) []page.Dialog {
+	if len(ds) == 0 {
+		return nil
+	}
+	out := make([]page.Dialog, len(ds))
+	for i, d := range ds {
+		out[i] = page.Dialog{Type: d.Type, Message: d.Message, Accepted: d.Accepted, Response: d.Response}
+		if d.Type == "prompt" {
+			def := d.Default
+			out[i].Default = &def
+		}
+	}
+	return out
 }
 
 // maxRegionsOut / maxHeadingsOut bound the structured orientation lists so a
@@ -1493,22 +1563,83 @@ func (b *Browser) Links(ctx context.Context, req Request, filter string, interna
 
 // Forms returns req's forms and their fields.
 func (b *Browser) Forms(ctx context.Context, req Request) ([]page.Form, error) {
+	forms, _, err := b.FormsAndFields(ctx, req)
+	return forms, err
+}
+
+// FormsAndFields returns req's forms and the fields no form owns. A formless
+// field can be filled through interact by its selector but not submitted with
+// submit_form, which needs a real form.
+func (b *Browser) FormsAndFields(ctx context.Context, req Request) ([]page.Form, []page.Field, error) {
 	p, _, err := b.resolve(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("browser: forms: %w", err)
+		return nil, nil, fmt.Errorf("browser: forms: %w", err)
 	}
-	return p.Meta.Forms, nil
+	return p.Meta.Forms, p.Meta.FormlessFields, nil
 }
 
 // Controls returns req's non-anchor interactive controls (buttons, role=button,
 // onclick/tabindex elements, submit/reset inputs, tabs, summaries), each with a
 // stable CSS selector the interact tool accepts.
 func (b *Browser) Controls(ctx context.Context, req Request) ([]page.Control, error) {
+	return b.FilterControls(ctx, req, ControlFilter{})
+}
+
+// ControlFilter narrows a controls listing; every set field must match, and the
+// zero value matches every control.
+type ControlFilter struct {
+	Text string // case-insensitive substring of the accessible name
+	Role string // ARIA role: the role attribute, else the native element's (button, tab)
+	Kind string // one of page.ControlKinds
+}
+
+// FilterControls returns req's controls that match f, in document order. An
+// unknown kind is a bad-input error rather than an empty list, so a typo is not
+// mistaken for "no such control".
+func (b *Browser) FilterControls(ctx context.Context, req Request, f ControlFilter) ([]page.Control, error) {
+	kind := strings.ToLower(strings.TrimSpace(f.Kind))
+	if kind != "" && !slices.Contains(page.ControlKinds, kind) {
+		return nil, errf(ErrBadInput, "controls: unknown kind %q; valid: %s", f.Kind, strings.Join(page.ControlKinds, ", "))
+	}
 	p, _, err := b.resolve(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("browser: controls: %w", err)
 	}
-	return p.Meta.Controls, nil
+	text := strings.ToLower(strings.Join(strings.Fields(f.Text), " "))
+	role := strings.ToLower(strings.TrimSpace(f.Role))
+	if text == "" && role == "" && kind == "" {
+		return p.Meta.Controls, nil
+	}
+	var out []page.Control
+	for _, c := range p.Meta.Controls {
+		if kind != "" && c.Kind != kind {
+			continue
+		}
+		if role != "" && controlRole(c) != role {
+			continue
+		}
+		if text != "" && !strings.Contains(strings.ToLower(c.Text), text) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// controlRole is the ARIA role a control exposes: its role attribute's first
+// token (an explicit role wins over the element's), else the implicit role of a
+// native button or a tab-kind element.
+func controlRole(c page.Control) string {
+	if r := strings.Fields(c.Role); len(r) > 0 {
+		return strings.ToLower(r[0])
+	}
+	switch c.Kind {
+	case "button", "submit", "reset", "role-button":
+		return "button"
+	case "tab":
+		return "tab"
+	}
+	return ""
 }
 
 // Requests returns the subrequests the page's JavaScript made during its render —
@@ -1523,6 +1654,56 @@ func (b *Browser) Requests(ctx context.Context, req Request) ([]page.NetRequest,
 		return nil, false, nil
 	}
 	return p.RenderDiag.Requests, p.RenderDiag.RequestsTruncated, nil
+}
+
+// RequestFilter narrows the requests tool's list; the zero value keeps every
+// request. Types are resource kinds (page.NetRequest.Type); URLContains is a
+// case-insensitive substring of the URL; StatusMin/StatusMax bound the HTTP
+// status inclusively (0: unbounded), so a request that got no response (status
+// 0) passes only without StatusMin; FailedOnly keeps requests that got no
+// response at all (a network error, or one the engine refused).
+type RequestFilter struct {
+	Types       []string
+	URLContains string
+	StatusMin   int
+	StatusMax   int
+	FailedOnly  bool
+}
+
+// FilterRequests applies f to reqs, keeping their order. A malformed filter is
+// ErrBadInput.
+func FilterRequests(reqs []page.NetRequest, f RequestFilter) ([]page.NetRequest, error) {
+	for _, v := range []struct {
+		name string
+		n    int
+	}{{"status_min", f.StatusMin}, {"status_max", f.StatusMax}} {
+		if v.n < 0 || v.n > 999 {
+			return nil, errf(ErrBadInput, "%s must be an HTTP status (100-999), got %d", v.name, v.n)
+		}
+	}
+	if f.StatusMax > 0 && f.StatusMin > f.StatusMax {
+		return nil, errf(ErrBadInput, "status_min (%d) is above status_max (%d)", f.StatusMin, f.StatusMax)
+	}
+	types := map[string]bool{}
+	for _, t := range f.Types {
+		if t = strings.ToLower(strings.TrimSpace(t)); t != "" {
+			types[t] = true
+		}
+	}
+	sub := strings.ToLower(f.URLContains)
+	out := make([]page.NetRequest, 0, len(reqs))
+	for _, r := range reqs {
+		switch {
+		case len(types) > 0 && !types[r.Type],
+			sub != "" && !strings.Contains(strings.ToLower(r.URL), sub),
+			f.StatusMin > 0 && r.Status < f.StatusMin,
+			f.StatusMax > 0 && (r.Status == 0 || r.Status > f.StatusMax),
+			f.FailedOnly && !r.Failed:
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, nil
 }
 
 // Console returns the page's captured console.* output from its render (all
@@ -1706,6 +1887,9 @@ func (b *Browser) Submit(ctx context.Context, sessionID, formRef string, values 
 	}
 	form, ok := selectForm(cur.Meta.Forms, formRef)
 	if !ok {
+		if len(cur.Meta.Forms) == 0 && len(cur.Meta.FormlessFields) > 0 {
+			return nil, errf(ErrBadInput, "no form on page; its %d fields outside any form cannot be submitted — fill them with interact (selectors from the forms tool) and click the page's own button", len(cur.Meta.FormlessFields))
+		}
 		return nil, errf(ErrBadInput, "no form matching %q (%d forms on page; list them with the forms tool)", formRef, len(cur.Meta.Forms))
 	}
 
@@ -1767,11 +1951,17 @@ func (b *Browser) Submit(ctx context.Context, sessionID, formRef string, values 
 
 // InteractResult reports the outcome of an interact call.
 type InteractResult struct {
-	Summary  *BrowseResult  `json:"summary"`
-	Selector string         `json:"selector"`
-	Event    string         `json:"event"`
-	Matched  bool           `json:"matched"` // the selector resolved to a node during dispatch
-	Changed  bool           `json:"changed"` // the live DOM differs from before the action
+	Summary  *BrowseResult `json:"summary"`
+	Selector string        `json:"selector"`
+	Event    string        `json:"event"`
+	Matched  bool          `json:"matched"` // the selector resolved to a node during dispatch
+	Changed  bool          `json:"changed"` // the live DOM differs from before the action
+	// Scrolled counts the event=scroll steps that moved the page, over the
+	// whole call; a wheel listener that cancels the wheel blocks a step.
+	Scrolled int `json:"scrolled,omitempty"`
+	// Diff is what the action changed among the page's controls, links, fields
+	// and headings, and in its text; absent when nothing it lists changed.
+	Diff     *InteractDiff  `json:"diff,omitempty"`
 	Controls []page.Control `json:"controls,omitempty"`
 	// JSErrors are uncaught script errors recorded while this interaction ran
 	// (capped) — a handler that threw is visible instead of a silent no-op.
@@ -1787,23 +1977,111 @@ type InteractResult struct {
 	// current page from here on, as Summary shows — is that live DOM, not the
 	// content earlier reads returned.
 	RenderWasDiscarded bool `json:"render_was_discarded,omitempty"`
+	// WaitMet is set only when the call carried wait_for/wait_text: true if the
+	// condition held before the settle ended, false if the budget elapsed first
+	// (the content the agent waited for is likely missing from Summary) or an
+	// actions batch stopped before its last action.
+	WaitMet *bool `json:"wait_met,omitempty"`
+	// Dialogs are the alert/confirm/prompt calls the page made during this call
+	// (and any it made between calls), in order, with how each was answered;
+	// DialogsTruncated counts the calls past the cap.
+	Dialogs          []page.Dialog `json:"dialogs,omitempty"`
+	DialogsTruncated int           `json:"dialogs_truncated,omitempty"`
+	// Actions reports each action of an actions batch that was attempted, in
+	// order; absent for a single action. The batch stops at the first action
+	// that matched nothing or could not run, and after one that requested a
+	// navigation, so it can be shorter than the batch. For a batch, Selector and
+	// Event are the last attempted action's and Matched is true only when every
+	// action ran and matched.
+	Actions []ActionOutcome `json:"actions,omitempty"`
 }
 
-// Interact dispatches a DOM event (event, default "click") at selector on the
-// session's current page and runs its JavaScript so handlers fire and mutate the
-// DOM, then snapshots the updated page. value, when given, is written to the target
-// form control before the event fires.
+// ActionOutcome is one attempted action of an interact actions batch.
+type ActionOutcome struct {
+	Index     int    `json:"index"`
+	Matched   bool   `json:"matched"`
+	Error     string `json:"error,omitempty"`     // why the action did not run (nothing was dispatched)
+	Navigated bool   `json:"navigated,omitempty"` // it requested a navigation; see pending_navigation
+	Scrolled  int    `json:"scrolled,omitempty"`  // event=scroll steps that moved
+}
+
+// InteractRequest is one interact call: a single action given by its fields,
+// or a batch in Actions (the two are exclusive). Session is required.
+// WaitFor/WaitText hold the settle after the (last) action open until the
+// selector resolves and/or the text appears, within WaitTimeout (0: the engine's
+// render budget; capped at 30s like read's).
+type InteractRequest struct {
+	Session     string
+	Selector    string
+	Event       string
+	Value       string
+	Values      []string
+	Key         string
+	Keys        []string
+	Modifiers   []string
+	Clear       bool
+	PressEnter  bool
+	Times       int
+	Actions     []InteractAction
+	WaitFor     string
+	WaitText    string
+	WaitTimeout time.Duration
+	// Dialog is how the page's confirm/prompt calls during this call are
+	// answered: "" (confirm returns true, prompt PromptText or else null),
+	// "accept" (a prompt returns PromptText or else its default value) or
+	// "dismiss" (confirm false, prompt null).
+	Dialog     string
+	PromptText *string
+}
+
+// InteractAction is one action. Selector is required except for the keyboard
+// events (keydown/keyup/keypress/type), which act on the focused element when it
+// is empty. Event defaults to "click" ("keydown" when Keys is set). Value, when
+// given, is written to the target form control before the event fires (for type
+// it is the text typed key by key; on a <select> it names an option by value,
+// else by text); Values names several options of a <select multiple>. Key is the
+// key for keydown/keyup/keypress; Keys is a sequence of key presses for keydown;
+// Modifiers are held for the action. Clear and PressEnter apply to type. Event
+// "scroll" scrolls Selector's element, or the page when Selector is empty, one
+// viewport height Times times (default once), settling after each. See
+// validateAction for the limits.
+type InteractAction struct {
+	Selector   string
+	Event      string
+	Value      string
+	Values     []string
+	Key        string
+	Keys       []string
+	Modifiers  []string
+	Clear      bool
+	PressEnter bool
+	Times      int
+}
+
+// single is the request's own action fields as one action.
+func (r InteractRequest) single() InteractAction {
+	return InteractAction{
+		Selector: r.Selector, Event: r.Event, Value: r.Value, Values: r.Values, Key: r.Key,
+		Keys: r.Keys, Modifiers: r.Modifiers, Clear: r.Clear, PressEnter: r.PressEnter, Times: r.Times,
+	}
+}
+
+// Interact dispatches a DOM event (default "click") at the request's selector on
+// the session's current page and runs its JavaScript so handlers fire and mutate
+// the DOM, then snapshots the updated page.
 //
 // The session holds a persistent JS runtime (opened lazily on first interact), so
 // state — listeners, timers, variables, fetched data — survives across calls; there
 // is no replay. Requires WithJS; the flat-DOM model lets frameworks hydrate, so the
 // handlers they attach fire on dispatch. Never navigates.
-func (b *Browser) Interact(ctx context.Context, sessionID, selector, event, value, key string) (*InteractResult, error) {
+func (b *Browser) Interact(ctx context.Context, req InteractRequest) (*InteractResult, error) {
+	sessionID := req.Session
 	if b.liveEngine == nil {
-		return nil, errf(ErrJSRequired, "interact requires JavaScript; start the server with --js")
+		return nil, errf(ErrJSRequired, "interact requires JavaScript, which this server was started without (--disable-js)")
 	}
-	if strings.TrimSpace(selector) == "" {
-		return nil, errf(ErrBadInput, "selector is required (discover selectors with the controls tool)")
+	acts, err := validateInteract(req)
+	if err != nil {
+		return nil, err
 	}
 	sess, err := b.sessions.GetOrCreate(sessionID)
 	if err != nil {
@@ -1812,11 +2090,6 @@ func (b *Browser) Interact(ctx context.Context, sessionID, selector, event, valu
 	cur := sess.Current()
 	if cur == nil {
 		return nil, errNoCurrentPage(sessionID)
-	}
-
-	event = strings.TrimSpace(event)
-	if event == "" {
-		event = "click"
 	}
 
 	wasDiscarded := cur.RenderDiag != nil && cur.RenderDiag.Discarded
@@ -1831,19 +2104,70 @@ func (b *Browser) Interact(ctx context.Context, sessionID, selector, event, valu
 	// reported false. Version read errors degrade to Changed=true (never
 	// under-report). A freshly opened runtime replays scripts before v0 is
 	// read, so first-interact bracketing still covers only the dispatch.
-	v0, v0err := lc.DOMVersion(ctx)
-	res, err := lc.Dispatch(ctx, js.Action{Selector: selector, Type: event, Value: value, Key: key})
-	if errors.Is(err, js.ErrRunaway) {
-		b.liveStopped(sess, lc)
-		return nil, errLiveStopped(sessionID)
+	//
+	// The diff's "before" is the live page as the action finds it — not the
+	// session's stored page, which may predate the runtime (a fresh one replays
+	// the load) or the page's own work since the last call. Free when the live
+	// DOM has not changed since it was last snapshotted.
+	before, err := b.refreshFromLive(ctx, sess, lc)
+	if err != nil || before == nil {
+		before = cur
 	}
-	if err != nil {
-		return nil, err
+	v0, v0err := lc.DOMVersion(ctx)
+	out := &InteractResult{RenderWasDiscarded: wasDiscarded}
+	var waitMet bool
+	if len(req.Actions) == 0 {
+		act := acts[0]
+		act.WaitFor, act.WaitText, act.WaitTimeout = req.WaitFor, req.WaitText, req.WaitTimeout
+		res, err := lc.Dispatch(ctx, act)
+		if errors.Is(err, js.ErrRunaway) {
+			b.liveStopped(sess, lc)
+			return nil, errLiveStopped(sessionID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if res.ActionErr != "" {
+			return nil, errf(ErrBadInput, "%s", res.ActionErr)
+		}
+		out.Selector, out.Event, out.Matched, out.JSErrors = req.Selector, act.Type, res.Matched, capErrors(res.Errors)
+		out.Scrolled = res.Scrolled
+		out.Dialogs, out.DialogsTruncated = pageDialogs(res.Dialogs), res.DialogsDropped
+		waitMet = res.WaitMet
+	} else {
+		var cond *js.WaitCondition
+		if req.WaitFor != "" || req.WaitText != "" {
+			cond = &js.WaitCondition{Selector: req.WaitFor, Text: req.WaitText}
+		}
+		res, err := lc.DispatchBatch(ctx, acts, cond, req.WaitTimeout)
+		if errors.Is(err, js.ErrRunaway) {
+			b.liveStopped(sess, lc)
+			return nil, errLiveStopped(sessionID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		out.Matched = len(res.Steps) == len(acts)
+		for i, st := range res.Steps {
+			o := ActionOutcome{Index: i, Matched: st.Matched, Error: st.Err, Navigated: st.Navigated, Scrolled: st.Scrolled}
+			out.Scrolled += st.Scrolled
+			if !st.Matched && o.Error == "" {
+				o.Error = "the selector matched no element"
+			}
+			out.Matched = out.Matched && st.Matched && st.Err == ""
+			out.Actions = append(out.Actions, o)
+		}
+		if n := len(res.Steps); n > 0 {
+			out.Selector, out.Event = req.Actions[n-1].Selector, acts[n-1].Type
+		}
+		out.JSErrors = capErrors(res.Errors)
+		out.Dialogs, out.DialogsTruncated = pageDialogs(res.Dialogs), res.DialogsDropped
+		waitMet = res.WaitMet
 	}
 	// A handler may have requested a cross-document navigation (location.href); read
 	// and clear it so the caller can follow it. Best-effort — a snapshot failure below
 	// still returns the nav signal.
-	nav, _ := lc.PendingNavigation(ctx)
+	out.PendingNavigation, _ = lc.PendingNavigation(ctx)
 	np, err := b.refreshFromLive(ctx, sess, lc)
 	if err != nil {
 		return nil, err
@@ -1857,18 +2181,16 @@ func (b *Browser) Interact(ctx context.Context, sessionID, selector, event, valu
 		b.liveStopped(sess, lc)
 		return nil, errLiveStopped(sessionID)
 	}
-
-	return &InteractResult{
-		Summary:            summarize(np),
-		Selector:           selector,
-		Event:              event,
-		Matched:            res.Matched,
-		Changed:            v0err != nil || v1err != nil || v1 != v0,
-		Controls:           np.Meta.Controls,
-		JSErrors:           capErrors(res.Errors),
-		PendingNavigation:  nav,
-		RenderWasDiscarded: wasDiscarded,
-	}, nil
+	out.Summary = summarize(np)
+	out.Changed = v0err != nil || v1err != nil || v1 != v0
+	if out.Changed {
+		out.Diff = diffPages(before, np)
+	}
+	out.Controls = np.Meta.Controls
+	if req.WaitFor != "" || req.WaitText != "" {
+		out.WaitMet = &waitMet
+	}
+	return out, nil
 }
 
 // ensureLive returns the session's live JS runtime, opening one from the current
@@ -1962,6 +2284,13 @@ func (b *Browser) refreshFromLive(ctx context.Context, sess *session.Session, lc
 	np.Markdown = ""
 	np.Rendered = true
 	np.RenderDiag = liveRenderDiag(cur.RenderDiag)
+	if d := np.RenderDiag; d != nil && (len(d.Dialogs) > 0 || d.DialogsTruncated > 0) {
+		// The load's dialogs were reported by the read that loaded the page; a
+		// live page's dialogs are reported by the interact that raised them.
+		c := *d
+		c.Dialogs, c.DialogsTruncated = nil, 0
+		np.RenderDiag = &c
+	}
 	if err := dom.Extract(&np); err != nil {
 		return cur, nil
 	}
@@ -2097,22 +2426,36 @@ func sessionStateOf(s *session.Session) SessionState {
 }
 
 // CookieInput is a cookie to set via the cookies tool. Only Name/Value are
-// required; the rest default (Path "/" applied by the jar as needed).
+// required. Without Domain the cookie is host-only; without Path it takes the
+// scope URL's default path. Expires (RFC 3339) and MaxAge (seconds, > 0) are
+// exclusive; with neither it is a session cookie. SameSite is Strict, Lax or
+// None (None needs Secure).
 type CookieInput struct {
 	Name     string `json:"name"`
 	Value    string `json:"value"`
 	Domain   string `json:"domain,omitempty"`
 	Path     string `json:"path,omitempty"`
+	Expires  string `json:"expires,omitempty"`
+	MaxAge   int    `json:"max_age,omitempty"`
 	Secure   bool   `json:"secure,omitempty"`
 	HTTPOnly bool   `json:"http_only,omitempty"`
+	SameSite string `json:"same_site,omitempty"`
 }
 
-// CookieOut is a cookie the session's jar holds for the scope URL. The stdlib jar
-// exposes only name/value on read (attributes aren't recoverable), so that's all
-// this carries.
+// CookieOut is a cookie a request to the scope URL carries, with the attributes
+// it was stored under. HttpOnly cookies are listed (page JavaScript still cannot
+// read them). Domain is absent, and HostOnly false, only for a cookie whose
+// attributes the jar has no record of.
 type CookieOut struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
+	Name     string `json:"name"`
+	Value    string `json:"value"`
+	Domain   string `json:"domain,omitempty"`
+	HostOnly bool   `json:"host_only,omitempty"`
+	Path     string `json:"path,omitempty"`
+	Secure   bool   `json:"secure,omitempty"`
+	HTTPOnly bool   `json:"http_only,omitempty"`
+	SameSite string `json:"same_site,omitempty"`
+	Expires  string `json:"expires,omitempty"` // RFC 3339; absent for a session cookie
 }
 
 // CookiesResult is the cookies tool's output.
@@ -2124,11 +2467,14 @@ type CookiesResult struct {
 	Cleared int         `json:"cleared,omitempty"`
 }
 
+// maxCookieNames bounds clear's names filter.
+const maxCookieNames = 256
+
 // Cookies inspects or mutates a session's cookie jar, scoped to a URL (the given
 // url, else the session's current page). Cookies are inherently per-origin and the
 // jar exposes no cross-origin enumeration, so a scope URL is required. action is
-// list (default), set, or clear.
-func (b *Browser) Cookies(sessionID, action, rawURL string, set []CookieInput) (*CookiesResult, error) {
+// list (default), set, or clear; names narrows clear to cookies of those names.
+func (b *Browser) Cookies(sessionID, action, rawURL string, set []CookieInput, names []string) (*CookiesResult, error) {
 	if sessionID == "" {
 		return nil, &Error{Code: ErrBadInput, Message: "cookies: session is required"}
 	}
@@ -2140,25 +2486,32 @@ func (b *Browser) Cookies(sessionID, action, rawURL string, set []CookieInput) (
 	if err != nil {
 		return nil, err
 	}
-	jar := sess.Client().Jar()
+	client := sess.Client()
 	res := &CookiesResult{Session: sessionID, URL: u.String()}
-	switch strings.ToLower(strings.TrimSpace(action)) {
+	act := strings.ToLower(strings.TrimSpace(action))
+	if len(names) > 0 && act != "clear" {
+		return nil, errf(ErrBadInput, "cookies: names applies to action=clear")
+	}
+	switch act {
 	case "", "list":
 		res.Action = "list"
-		res.Cookies = cookieOut(jar.Cookies(u))
+		res.Cookies = cookieOut(client.CookieDetails(u))
 	case "set":
 		res.Action = "set"
-		jar.SetCookies(u, httpCookies(set))
-		res.Cookies = cookieOut(jar.Cookies(u))
+		cks, err := httpCookies(set)
+		if err != nil {
+			return nil, err
+		}
+		if err := client.SetCookiesChecked(u, cks); err != nil {
+			return nil, errf(ErrBadInput, "cookies: %v", err)
+		}
+		res.Cookies = cookieOut(client.CookieDetails(u))
 	case "clear":
 		res.Action = "clear"
-		cur := jar.Cookies(u)
-		expired := make([]*http.Cookie, len(cur))
-		for i, c := range cur {
-			expired[i] = &http.Cookie{Name: c.Name, Path: "/", MaxAge: -1}
+		if len(names) > maxCookieNames {
+			return nil, errf(ErrBadInput, "cookies: names has %d entries; at most %d", len(names), maxCookieNames)
 		}
-		jar.SetCookies(u, expired)
-		res.Cleared = len(expired)
+		res.Cleared = client.ClearCookies(u, names...)
 	default:
 		return nil, &Error{Code: ErrBadInput, Message: "cookies: unknown action " + action + "; valid: list, set, clear"}
 	}
@@ -2181,24 +2534,65 @@ func cookieScopeURL(sess *session.Session, rawURL string) (*url.URL, error) {
 	return nil, &Error{Code: ErrBadInput, Message: "cookies: pass url to scope the cookies, or navigate the session first"}
 }
 
-func httpCookies(in []CookieInput) []*http.Cookie {
+// httpCookies turns the cookies tool's set entries into cookies, checking the
+// attributes only the tool's form has (expiry, SameSite); the jar checks the rest
+// (fetch.Client.SetCookiesChecked).
+func httpCookies(in []CookieInput) ([]*http.Cookie, error) {
 	out := make([]*http.Cookie, 0, len(in))
-	for _, c := range in {
-		if c.Name == "" {
-			continue
+	for i, c := range in {
+		bad := func(format string, a ...any) error {
+			return errf(ErrBadInput, "cookies: cookies[%d] (%q): %s", i, c.Name, fmt.Sprintf(format, a...))
 		}
-		out = append(out, &http.Cookie{
-			Name: c.Name, Value: c.Value, Domain: c.Domain,
-			Path: c.Path, Secure: c.Secure, HttpOnly: c.HTTPOnly,
-		})
+		if c.Name == "" {
+			return nil, bad("name is required")
+		}
+		ck := &http.Cookie{Name: c.Name, Value: c.Value, Domain: c.Domain, Path: c.Path, Secure: c.Secure, HttpOnly: c.HTTPOnly}
+		switch {
+		case c.Expires != "" && c.MaxAge != 0:
+			return nil, bad("pass expires or max_age, not both")
+		case c.MaxAge < 0:
+			return nil, bad("max_age must be positive; delete a cookie with action=clear and names")
+		case c.MaxAge > 0:
+			ck.MaxAge = c.MaxAge
+		case c.Expires != "":
+			t, err := time.Parse(time.RFC3339, c.Expires)
+			if err != nil {
+				return nil, bad("expires must be an RFC 3339 time such as 2027-01-02T15:04:05Z")
+			}
+			if !t.After(time.Now()) {
+				return nil, bad("expires is in the past; delete a cookie with action=clear and names")
+			}
+			ck.Expires = t
+		}
+		switch strings.ToLower(strings.TrimSpace(c.SameSite)) {
+		case "":
+		case "strict":
+			ck.SameSite = http.SameSiteStrictMode
+		case "lax":
+			ck.SameSite = http.SameSiteLaxMode
+		case "none":
+			if !c.Secure {
+				return nil, bad("same_site=None needs secure (RFC 6265bis)")
+			}
+			ck.SameSite = http.SameSiteNoneMode
+		default:
+			return nil, bad("same_site must be Strict, Lax or None, got %q", c.SameSite)
+		}
+		out = append(out, ck)
 	}
-	return out
+	return out, nil
 }
 
-func cookieOut(cks []*http.Cookie) []CookieOut {
+func cookieOut(cks []fetch.CookieDetail) []CookieOut {
 	out := make([]CookieOut, len(cks))
 	for i, c := range cks {
-		out[i] = CookieOut{Name: c.Name, Value: c.Value}
+		out[i] = CookieOut{
+			Name: c.Name, Value: c.Value, Domain: c.Domain, HostOnly: c.HostOnly, Path: c.Path,
+			Secure: c.Secure, HTTPOnly: c.HTTPOnly, SameSite: c.SameSite,
+		}
+		if !c.Expires.IsZero() {
+			out[i].Expires = c.Expires.UTC().Format(time.RFC3339)
+		}
 	}
 	return out
 }
