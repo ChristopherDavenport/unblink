@@ -160,10 +160,13 @@ the agent via the `requests` tool); only the page-JS *read* is denied. The layer
   every request; truthful `window.crossOriginIsolated`/`isSecureContext` from
   COOP/COEP (fidelity, not enforcement).
 - **Resource bounds on untrusted JS**: process heap watchdog + `SetMemoryLimit`
-  (ADR 0003, `--js-memory-limit`), per-render/dispatch download-**bytes** budget
-  (ADR 0009, `--js-max-bytes`), wall-clock render budget + timer clamp, live-runtime
-  LRU cap. **A goja `Interrupt` is one-shot** — it unwinds one call and is cleared
-  — so never follow it with a bare `<-done` or `loop.Terminate()`: a second
+  (ADR 0003, `--js-memory-limit`; a reading over the limit is confirmed after a
+  forced collection before anything is interrupted), per-render/dispatch
+  download-**bytes** budget (ADR 0009, `--js-max-bytes`; `DecompressionStream`
+  output is charged to it too, so a decompression bomb errors the stream),
+  wall-clock render budget + timer clamp, live-runtime LRU cap. **A goja
+  `Interrupt` is one-shot** — it unwinds one call and is cleared — so never
+  follow it with a bare `<-done` or `loop.Terminate()`: a second
   never-returning callback (`setInterval(() => { for (;;) {} }, 10)`) would run
   uninterrupted and the wait would never end. Use `interruptUntil`
   (`internal/js/engine.go`). A live session's loop is also watched *between*
@@ -199,15 +202,22 @@ not `doFetch`).
     the same two steps, so tests exercise the pooled path.
   - *Rarely used prelude sections are lazy* (`lazyGlobals` in
     `prelude_api.go`: Intl, IndexedDB, `crypto.subtle`, DOMMatrix, the
-    ElementInternals ARIA accessors). A lazy section runs at first use, so it
-    must not read page state at definition time, register a bind hook, or patch
-    a prototype; anything that must exist up front stays outside it.
+    ElementInternals ARIA accessors, `CompressionStream`/`DecompressionStream`).
+    A lazy section runs at first use, so it must not read page state at
+    definition time, register a bind hook, or patch a prototype; anything that
+    must exist up front stays outside it.
   - *Scripts run via `runDocumentScripts`* (`internal/js/scripts.go`):
     non-deferred classic scripts, `readyState` → `interactive`, then deferred
     classic scripts and modules by document position. `Render`, `Open` and
     extension background pages all use it.
   - *A `<template>`'s contents are inert from the start*: every path that parses
     markup into the tree must call `sealTemplates`.
+  - *A script that arrives as markup never runs.* `outerHTML` and
+    `insertAdjacentHTML` parse through `parseMarkup` (`internal/js/domapi.go`),
+    which seals templates and marks every parsed `<script>` already started, and
+    the `innerHTML` setter marks them the same way; such a script is neither run
+    nor fetched, not even when it is later moved into the document. New markup
+    parsers go through `parseMarkup`.
   - *Runaway page code is interrupted repeatedly, not once.* goja's `Interrupt`
     is one-shot, so `interruptUntil` re-arms it until the loop has stopped; a
     live session's loop is watched between operations (`DefaultLiveTaskBudget`,
@@ -223,6 +233,22 @@ not `doFetch`).
     only: never a delay over 30s, not a callback re-arming itself, four deep,
     four rounds (`mayPull` in the `globals.go` timer wrapper). Loosening any of
     these turns polls into request loops against the page's origin.
+  - *Timers and queued tasks run from one queue ordered by (due, id)* (the
+    `globals.go` timer wrapper). goja arms a native timer per callback and they
+    race, so a native firing only means the queue's head is due, and it runs
+    the head. A callback run straight from its own native breaks the order of
+    timers due together: XenForo's ready queue (one `setTimeout(fn, 0)` per
+    callback) boots without its config. One callback per native keeps a
+    microtask checkpoint between any two; intervals re-arm as one-shot entries
+    in the same queue, before their callback runs, so a runaway interval still
+    reaches three strikes.
+  - *Callbacks the engine invokes report their exceptions* (`callReporting`,
+    `internal/js/eventhandlers.go`): event listeners, custom element reactions,
+    form-associated callbacks and MutationObserver callbacks go to
+    `window.onerror`/`error` listeners, then `js_errors`, and the engine carries
+    on. Never swallow a page callback's error (the old `callSafe` hid Lit's
+    `createRenderRoot` crash); an interrupt is not an exception and goes to the
+    diagnostics alone.
   - *`js_errors` covers the whole render*, including errors after settle began.
   - *Property state reaches extraction.* Reflected IDL attributes are
     table-driven (`internal/js/reflect.go`), `el.style` is a view over the
@@ -312,7 +338,10 @@ not `doFetch`).
   cooperative, at the reader's checkpoints — sync upstream manually, re-fuzz before adopting; 0002 is the dependency pinning policy (goja/goja_nodejs
   pseudo-version pins are deliberate — bumping goja is its own reviewed
   change); 0003 is the JS memory guard (process-level heap watchdog +
-  `debug.SetMemoryLimit`, because goja has no per-runtime accounting); 0004 is the
+  `debug.SetMemoryLimit`, because goja has no per-runtime accounting; its gauge
+  counts unswept garbage, so per the 2026-11-28 amendment a reading over the
+  threshold forces one collection, at most once per 250 ms sample process-wide,
+  and interrupts only if the heap is still over); 0004 is the
   provable-idle settle invariant (every new async primitive must route through the
   timer audit / `pending` bracket; per the 2026-11-27 amendment a primitive that
   means "continue as soon as possible" — `setImmediate`, `MessageChannel`,
@@ -422,10 +451,15 @@ not `doFetch`).
   the page clock pinned to the capture instant (`browser.WithPageClock`) and
   scores main-content recall per feature-matrix cell; only a *consequential* replay
   loss — script, document, data, style — excuses a low score, an unusable oracle is
-  refused rather than scored, and `CORPUS_ONLY`/`CORPUS_DEBUG`/`CORPUS_DUMP`/
+  refused rather than scored, a GET recorded both empty (a `<link rel=prefetch>`)
+  and with a body is replayed from the body, the scorer drops what the output adds
+  and `innerText` never shows (link/image targets, `[image: …]` placeholders,
+  ordered-list numbers) from the tool's text but never the oracle's, and
+  `CORPUS_ONLY`/`CORPUS_DEBUG`/`CORPUS_DUMP`/
   `CORPUS_OUT` drive one page; on-demand measurement, not a CI gate); 0023 is the
   render-collapse guard (`internal/browser/collapse.go`: if the content-region text
-  was ≥1000 bytes before scripts ran and is under 10% of that after, the render is
+  was ≥1000 bytes before scripts ran and is under 10% of that after, and under
+  512 bytes (`collapseMaxAfter`, the 2026-11-28 amendment), the render is
   discarded, the server HTML is re-parsed and returned, and `read`/`browse` report
   `render_discarded`; `Page.Rendered` then means "the tree is the rendered DOM" —
   scripts having run is `RenderDiag != nil`; a met `wait_for`/`wait_text` gate is

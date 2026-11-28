@@ -777,7 +777,9 @@ Dependency direction: `page` → capability packages (`fetch`/`ratelimit`/`dom`/
   is re-pointed at `crypto/rand`. **Held open at the time**: the full-WHATWG `URL` upgrade (only on a
   demonstrated break) — the WPT `url/` run later demonstrated one, and the native parser
   shipped in v0.23.0 (see the WPT entry below). **Deferred**: `adoptedCallback` (cross-document adoption) and
-  `CompressionStream` (needs a Go codec).
+  `CompressionStream` (needs a Go codec). `CompressionStream`/`DecompressionStream` shipped
+  later, once angular.dev needed one: a Go codec per stream, its decompressed output charged to
+  the `--js-max-bytes` budget (`internal/js/compression.go`).
 
 - **Phase 26 — Tier 3 crash-avoidance stubs (see `docs/web-api-priorities.md`).** ✅ Flips the
   niche surface from "leave undefined until a page crashes" to **proactive inert stubs**, all in
@@ -1240,7 +1242,10 @@ fragment `templateContent` hands out; `cloneTree` copies that fragment on a
 deep clone and `withTemplateContents` puts it back for the duration of an
 `innerHTML`/`outerHTML` serialization. `<template shadowrootmode>` is left in
 place for the extraction-side composer. New code that parses markup into nodes
-page JS can reach must call `sealTemplates` on the result.
+page JS can reach must call `sealTemplates` on the result; `parseMarkup`
+(`internal/js/domapi.go`, behind the `outerHTML` setter and
+`insertAdjacentHTML`) does, and also marks each parsed `<script>` already
+started, so a script that arrives as markup is never run or fetched.
 
 **Named access** (`internal/js/formnamed.go`): `form.fieldname`, `form[0]`,
 `form.elements.fieldname` (`HTMLFormControlsCollection`; `RadioNodeList` with a

@@ -300,8 +300,9 @@ for, and says so:
   `article_fallback_reason: "partial_article"` (`"no_article"` when nothing was
   found at all). A real article is unaffected.
 - **A JavaScript render that destroys the page.** When a server-rendered page's
-  scripts leave under a tenth of its content — hydration crashed into an error
-  boundary, or the app booted into an error or consent shell — the rendered DOM
+  scripts leave under a tenth of its content, and under 512 bytes of it —
+  hydration crashed into an error boundary, or the app booted into an error or
+  consent shell — the rendered DOM
   is discarded and the page is the server's HTML, as with `render=false`.
   `read` and `browse` report `render_discarded: true`; `js_errors` and the
   `requests`/`console` logs still describe the render that ran. In a session,
