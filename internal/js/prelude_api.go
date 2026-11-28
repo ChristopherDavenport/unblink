@@ -2106,11 +2106,30 @@ const preludeAPIJS = `
   }
   window.CSSStyleSheet.prototype.addRule = function () { return -1; };
   window.CSSStyleSheet.prototype.removeRule = noop;
-  // Lit feature-detects adoptedStyleSheets on Document.prototype (and ShadowRoot
-  // wrappers accept expandos already). Sheets assigned here are simply never
-  // rendered — there is no CSS cascade.
-  if (window.Document && window.Document.prototype && !('adoptedStyleSheets' in window.Document.prototype)) {
-    window.Document.prototype.adoptedStyleSheets = [];
+  // adoptedStyleSheets on documents and shadow roots: a store, never cascaded.
+  // Lit feature-detects it on Document.prototype, and components read it on
+  // their shadow root before assigning (lit.dev's playground editor:
+  // root.adoptedStyleSheets = [...styles, ...root.adoptedStyleSheets], which
+  // threw on undefined and left the editor unrendered). Each document and
+  // root has its own list, created on first read; assigning copies the
+  // sequence, as the standard's observable array does.
+  if (typeof WeakMap === 'function') {
+    var adopted = new WeakMap(), arrayFrom = Array.from;
+    var adoptedDesc = {
+      get: function () {
+        var a = adopted.get(this);
+        if (!a) { a = []; adopted.set(this, a); }
+        return a;
+      },
+      set: function (v) {
+        if (v === null || typeof v !== 'object') throw new TypeError("Failed to set the 'adoptedStyleSheets' property: The provided value cannot be converted to a sequence.");
+        adopted.set(this, arrayFrom(v));
+      },
+      enumerable: true, configurable: true
+    };
+    [window.Document, window.ShadowRoot].forEach(function (C) {
+      if (C && C.prototype && !('adoptedStyleSheets' in C.prototype)) Object.defineProperty(C.prototype, 'adoptedStyleSheets', adoptedDesc);
+    });
   }
   if (typeof document !== 'undefined' && document.styleSheets === undefined) {
     // An empty StyleSheetList: no CSSOM is built, so there are no sheets — but the

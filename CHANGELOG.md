@@ -32,6 +32,16 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   became visible: Lit's `createRenderRoot` throws on shadow roots without
   `adoptedStyleSheets`.
 
+- **Shadow roots have `adoptedStyleSheets`, and each document has its own.**
+  Only `Document.prototype` carried the property, as a single array shared by
+  every document. A component that reads its shadow root's list before
+  assigning it (lit.dev's playground editor does
+  `root.adoptedStyleSheets = [...styles, ...root.adoptedStyleSheets]`) threw
+  and never rendered. Documents and shadow roots now each get their own list,
+  created on first read, and assigning stores a copy of the sequence. It
+  is still only a store: nothing is cascaded. The `lit-docs` corpus page's
+  recall rose from 0.873 to 0.948.
+
 ## v0.26.0 — 2026-11-28
 
 ### Security
