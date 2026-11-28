@@ -51,6 +51,14 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   (`swagger-petstore` 0.000 → 0.931). Neither bug crossed an origin, since
   both documents belong to the same page. The corruption did reach what the
   agent was shown.
+- **A list inside a link ran its items together.** Markdown cannot nest a list
+  in a link or a heading, so the converter writes its `ul`/`ol`/`li` there as
+  spans. Inline separation ran before that and treated them as blocks, so a
+  card's tag list came out glued to the text before it: "Read
+  more...aidatasciencemachinelearningpython" (`vue-realworld` 0.812 → 0.977).
+  Inside an inline element or a heading, list items are now separated like
+  any other touching inline pieces, by the same rules. Lists elsewhere are
+  unchanged.
 
 ## v0.27.0 — 2026-11-28
 

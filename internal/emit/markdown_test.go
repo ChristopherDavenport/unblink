@@ -5,8 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/christopherdavenport/unblink/internal/dom"
 	"github.com/christopherdavenport/unblink/internal/emit"
 	"github.com/christopherdavenport/unblink/internal/page"
+	"golang.org/x/net/html"
 )
 
 // Markdown prepends the article title as an H1 and resolves still-relative
@@ -134,5 +136,30 @@ func TestMarkdownLayoutTableFallsBack(t *testing.T) {
 		if !strings.Contains(p.Markdown, "left") || !strings.Contains(p.Markdown, "right") {
 			t.Errorf("content lost:\n%s", p.Markdown)
 		}
+	}
+}
+
+// A list inside a link is written as spans by the converter; once
+// dom.SeparateInlineSiblings has run, its items still read as words
+// (vue-realworld: "Read more...aidatasciencemachinelearningpython").
+func TestMarkdownListInsideLink(t *testing.T) {
+	doc, err := html.Parse(strings.NewReader(`<html><body><a href="https://x.test/a"><h1>Title</h1><p>Desc</p>` +
+		`<span>Read more...</span><ul class="tag-list"><li><span>ai</span></li><li><span>python</span></li></ul></a></body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dom.SeparateInlineSiblings(doc)
+	var body strings.Builder
+	for c := doc.FirstChild.LastChild.FirstChild; c != nil; c = c.NextSibling { // <body>'s children
+		if err := html.Render(&body, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := &page.Page{Article: &page.Article{ContentHTML: body.String()}}
+	if err := emit.Markdown(p); err != nil {
+		t.Fatalf("Markdown: %v", err)
+	}
+	if !strings.Contains(p.Markdown, "Read more... ai python](https://x.test/a)") {
+		t.Errorf("list items glued inside the link:\n%s", p.Markdown)
 	}
 }
