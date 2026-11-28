@@ -949,6 +949,8 @@ func (b *bridge) classListFor(n *html.Node) *goja.Object {
 // (startModulePreload). Nothing else — no stylesheet is loaded, no prefetch or
 // preconnect is made — so those report false and feature-detecting code (Vite's
 // and Qwik's preload helpers) takes the branch that matches what will happen.
+// An inserted stylesheet link still fires load (loadInsertedStylesheet), since
+// those helpers await it.
 var relSupported = map[string]bool{"modulepreload": true, "preload": true}
 
 // tokenListFor returns the cached, live DOMTokenList reflecting n's `attr`

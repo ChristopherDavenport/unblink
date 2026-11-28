@@ -183,6 +183,7 @@ func (b *bridge) installPrototypes() {
 func (b *bridge) connect(n *html.Node) {
 	b.upgradeTree(n)
 	b.loadInsertedScript(n)
+	b.loadInsertedStylesheet(n)
 }
 
 // defineCtor registers a native constructor global whose .prototype is proto.

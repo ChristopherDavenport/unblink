@@ -82,6 +82,44 @@ func (b *bridge) loadInsertedScript(n *html.Node) {
 	b.loadExternalScript(n, src)
 }
 
+// loadInsertedStylesheet fires load on a <link rel=stylesheet href> that was
+// inserted into the document, on a later task, as a browser does once the sheet
+// arrives. Nothing is fetched: there is no CSSOM to apply it to. Vite's preload
+// helper inserts one link per CSS dependency of a route and awaits its load (or
+// error) before it calls import(), so without the event the route chunk was
+// never requested and the page stayed empty (crates.io). Like
+// loadInsertedScript, only the directly inserted node is considered.
+func (b *bridge) loadInsertedStylesheet(n *html.Node) {
+	if n == nil || n.Type != html.ElementNode || n.DataAtom != atom.Link || !b.isConnected(n) {
+		return
+	}
+	if strings.TrimSpace(getAttr(n, "href")) == "" || !hasToken(getAttr(n, "rel"), "stylesheet") {
+		return
+	}
+	// The ADR 0004 bracket: the queued event holds the settle until it has run.
+	b.pending.Add(1)
+	keep := b.acquireKeepalive()
+	if !b.loop.RunOnLoop(func(*goja.Runtime) {
+		defer b.pending.Add(-1)
+		defer b.releaseKeepalive(keep)
+		b.fireScriptEvent(n, "load")
+	}) { // the loop is shutting down: nothing will run the event
+		b.releaseKeepalive(keep)
+		b.pending.Add(-1)
+	}
+}
+
+// hasToken reports whether the space-separated list s holds tok, ASCII
+// case-insensitively (rel keywords).
+func hasToken(s, tok string) bool {
+	for _, f := range strings.Fields(s) {
+		if strings.EqualFold(f, tok) {
+			return true
+		}
+	}
+	return false
+}
+
 // scriptSrc returns a script element's effective src. The src property reflects the
 // attribute, so the two normally agree; the property is still read first because a
 // page (or a library patching HTMLScriptElement) can shadow it on the wrapper.

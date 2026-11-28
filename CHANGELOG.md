@@ -16,6 +16,13 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   name, as `setAttribute` stores it. The namespace URI is recovered from the
   `xlink`, `xml` and `xmlns` prefixes, so a parsed `<use xlink:href>` is found
   as well. Any other namespace is matched on the local name alone.
+- **A script-inserted `<link rel=stylesheet>` never fired `load`.** Vite's
+  preload helper inserts one per CSS dependency of a route and waits for its
+  `load` or `error` before importing the route's code. Neither event came, so
+  crates.io never requested its route chunk or its API data and rendered only
+  its title (`crates-home` 0.000 → 0.960, `crates-serde` 0.000 → 0.897). Such a
+  link now fires `load` on a later task, inside the settle bracket. Nothing is
+  fetched, because there is no CSSOM to apply the sheet to.
 
 ## v0.27.0 — 2026-11-28
 
