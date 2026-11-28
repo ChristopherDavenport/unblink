@@ -5,6 +5,22 @@ All notable changes are recorded here. Earlier history lives in the phase log of
 
 ## Unreleased
 
+### Added
+
+- **`CompressionStream` and `DecompressionStream`.** They were left out until a
+  page needed one, and angular.dev's bundle does: `DecompressionStream is not
+  defined` was the `angular-home` corpus page's script error. Both support
+  `gzip`, `deflate` and `deflate-raw` as TransformStreams over Go's codecs; any
+  other format is a TypeError. Decompression runs chunk by chunk, so input split
+  into single bytes decodes the same as one chunk, and corrupt data, a truncated
+  stream or bytes after its end error the stream with a TypeError, as the spec
+  requires. Page JS chooses the input, so decompressed output is charged to the
+  `--js-max-bytes` budget and one stream stops at 64 MiB: a decompression bomb
+  errors the stream and is reported in `js_errors` instead of filling the heap.
+  A `TransformStream`'s `transformer.cancel` now runs when its readable side is
+  cancelled or its writable side aborted. On `angular-home` the next error is
+  `WebAssembly is not defined`, so its recall is unchanged (0.724).
+
 ### Fixed
 
 - **Timers due at the same time now run in the order they were scheduled.**

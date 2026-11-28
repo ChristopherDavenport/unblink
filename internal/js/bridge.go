@@ -492,6 +492,7 @@ func (b *bridge) install() {
 	b.installSubtle()
 	b.installURL()
 	b.installEncoding()
+	b.installCompression()
 	b.installIsolationGlobals()
 	if b.extHost != nil {
 		b.installExtensionAPI(win)

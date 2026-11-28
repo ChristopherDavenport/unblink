@@ -931,7 +931,16 @@ const preludeAPIJS = `
     var TS = function (transformer) {
       transformer = transformer || {};
       var rc; // the readable side's controller: every output goes through it
-      var readable = new window.ReadableStream({ start: function (c) { rc = c; } });
+      // transformer.cancel runs when the readable side is cancelled or the
+      // writable side aborted, so a transformer holding a resource (a codec) can
+      // release it.
+      var cancelled = false;
+      var cancel = function (reason) {
+        if (cancelled || typeof transformer.cancel !== 'function') return undefined;
+        cancelled = true;
+        return transformer.cancel(reason);
+      };
+      var readable = new window.ReadableStream({ start: function (c) { rc = c; }, cancel: cancel });
       var writable;
       var controller = {
         enqueue: function (c) { rc.enqueue(c); },
@@ -958,7 +967,7 @@ const preludeAPIJS = `
           catch (e) { rc.error(e); throw e; }
           return Promise.resolve(r).then(function () { try { rc.close(); } catch (e) {} }, function (e) { rc.error(e); throw e; });
         },
-        abort: function (e) { rc.error(e); }
+        abort: function (e) { rc.error(e); return cancel(e); }
       });
       this.readable = readable;
       this.writable = writable;
@@ -2677,10 +2686,6 @@ const preludeAPIJS = `
   }
 
   // ---- TextEncoderStream / TextDecoderStream (over the Streams + utf8 helpers) ----
-  //
-  // CompressionStream/DecompressionStream are intentionally NOT provided: real
-  // gzip/deflate needs a Go-side codec and rarely gates textual content — add it
-  // only if a target page demonstrably needs it (see docs/web-api-priorities.md).
   if (typeof window.TextEncoderStream === 'undefined') {
     window.TextEncoderStream = function () {
       var ts = new window.TransformStream({ transform: function (chunk, c) { c.enqueue(utf8Encode(String(chunk))); } });
@@ -2698,6 +2703,49 @@ const preludeAPIJS = `
       } });
       this.readable = ts.readable; this.writable = ts.writable;
     };
+  }
+
+  // ---- CompressionStream / DecompressionStream (Go codec, compression.go) ----
+  //
+  // A TransformStream per stream over a Go gzip/zlib/flate codec, fed one chunk
+  // at a time. Decompressed output is charged to the render's download budget,
+  // so a small compressed chunk cannot expand without bound. The native is
+  // captured here and removed from the page world; the classes are built on
+  // first use, as few pages need them (angular.dev's bundle is one).
+  var codecNative = typeof __unblinkCodec === 'function' ? __unblinkCodec : null;
+  try { delete window.__unblinkCodec; } catch (e) {}
+  if (codecNative && typeof window.CompressionStream === 'undefined') {
+    lazyGlobals(window, ['CompressionStream', 'DecompressionStream'], function () {
+      var formats = { 'gzip': true, 'deflate': true, 'deflate-raw': true };
+      var codecStream = function (self, mode, name, format) {
+        format = String(format);
+        if (formats[format] !== true) throw new TypeError("Failed to construct '" + name + "': Unsupported compression format: '" + format + "'");
+        var codec = codecNative(mode, format);
+        var emit = function (bufs, c) { for (var i = 0; i < bufs.length; i++) c.enqueue(new Uint8Array(bufs[i])); };
+        var ts = new window.TransformStream({
+          transform: function (chunk, c) {
+            var u;
+            if (chunk instanceof ArrayBuffer) u = new Uint8Array(chunk);
+            else if (ArrayBuffer.isView(chunk)) u = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+            else throw new TypeError("Failed to execute 'transform' on '" + name + "': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'");
+            emit(codec.push(u.buffer, u.byteOffset, u.byteLength), c);
+          },
+          flush: function (c) { emit(codec.finish(), c); },
+          cancel: function () { codec.close(); }
+        });
+        self.readable = ts.readable; self.writable = ts.writable;
+      };
+      var CS = function CompressionStream(format) {
+        if (!(this instanceof CS)) throw new TypeError("Failed to construct 'CompressionStream': Please use the 'new' operator");
+        codecStream(this, 'compress', 'CompressionStream', format);
+      };
+      var DS = function DecompressionStream(format) {
+        if (!(this instanceof DS)) throw new TypeError("Failed to construct 'DecompressionStream': Please use the 'new' operator");
+        codecStream(this, 'decompress', 'DecompressionStream', format);
+      };
+      window.CompressionStream = CS;
+      window.DecompressionStream = DS;
+    });
   }
 
   // ---- Navigation API (partial; same-document routing) ----
