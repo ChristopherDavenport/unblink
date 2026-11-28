@@ -83,6 +83,7 @@ type bridge struct {
 	scriptOrdinal         map[*html.Node]int // classic script → its document position (runDocumentScripts)
 	protoNodeList         *goja.Object       // see installCollections
 	protoHTMLCollection   *goja.Object
+	protoNamedNodeMap     *goja.Object // el.attributes; see installCollections
 	protoRadioNodeList    *goja.Object // see installFormNamedAccess
 	protoFormControls     *goja.Object
 	namedScopeFn          goja.Callable           // prelude helper behind namedScope
@@ -696,8 +697,10 @@ func (b *bridge) documentObject() *goja.Object {
 	b.defineGetter(d, "compatMode", func() goja.Value { return vm.ToValue("CSS1Compat") })
 	b.defineGetter(d, "contentType", func() goja.Value { return vm.ToValue("text/html") })
 	b.defineGetter(d, "currentScript", func() goja.Value { return b.wrap(b.currentScript) })
-	// getElementsByName matches the name attribute with a manual walk (not a
-	// cascadia selector, so arbitrary name values need no escaping).
+	// The query methods search the document they are called on (docThis), not
+	// always the live one. getElementsByName matches the name attribute with a
+	// manual walk (not a cascadia selector, so arbitrary name values need no
+	// escaping).
 	_ = d.Set("getElementsByName", func(call goja.FunctionCall) goja.Value {
 		name := call.Argument(0).String()
 		var out []*html.Node
@@ -710,24 +713,24 @@ func (b *bridge) documentObject() *goja.Object {
 				walk(c)
 			}
 		}
-		walk(b.doc)
+		walk(b.docThis(call))
 		return b.nodeList(out)
 	})
 
 	_ = d.Set("getElementById", func(call goja.FunctionCall) goja.Value {
-		return b.wrap(findByID(b.doc, call.Argument(0).String()))
+		return b.wrap(findByID(b.docThis(call), call.Argument(0).String()))
 	})
 	_ = d.Set("querySelector", func(call goja.FunctionCall) goja.Value {
-		return b.wrap(b.pageQuery(b.doc, call.Argument(0).String()))
+		return b.wrap(b.pageQuery(b.docThis(call), call.Argument(0).String()))
 	})
 	_ = d.Set("querySelectorAll", func(call goja.FunctionCall) goja.Value {
-		return b.nodeList(b.pageQueryAll(b.doc, call.Argument(0).String()))
+		return b.nodeList(b.pageQueryAll(b.docThis(call), call.Argument(0).String()))
 	})
 	_ = d.Set("getElementsByTagName", func(call goja.FunctionCall) goja.Value {
-		return b.htmlCollection(queryAll(b.doc, call.Argument(0).String()))
+		return b.htmlCollection(queryAll(b.docThis(call), call.Argument(0).String()))
 	})
 	_ = d.Set("getElementsByClassName", func(call goja.FunctionCall) goja.Value {
-		return b.htmlCollection(queryAll(b.doc, "."+call.Argument(0).String()))
+		return b.htmlCollection(queryAll(b.docThis(call), "."+call.Argument(0).String()))
 	})
 	b.defineGetter(d, "forms", func() goja.Value { return b.namedCollection(queryAll(b.doc, "form")) })
 	// The other document-wide element collections. scripts is how a loader finds
@@ -1468,4 +1471,17 @@ func setInnerHTML(n *html.Node, markup string) {
 	for _, c := range frag {
 		n.AppendChild(c)
 	}
+}
+
+// docThis is the document a document-level method was called on. The live
+// document's methods are its own properties, and code borrows them for another
+// document: DOMPurify takes `getElementsByTagName` from document and calls it
+// on its DOMParser document to find the body it sanitises. Searching the live
+// tree instead made it sanitise the page itself (Swagger UI lost its form) and
+// return the page's body as each "sanitised" description.
+func (b *bridge) docThis(call goja.FunctionCall) *html.Node {
+	if n := b.nodeOf(call.This); n != nil && n.Type == html.DocumentNode {
+		return n
+	}
+	return b.doc
 }

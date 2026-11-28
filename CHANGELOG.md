@@ -39,6 +39,18 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   forms only for method names it finds on those prototypes, so each call threw
   `Value is not an object` (Mastodon's emoji database, after `await
   db.count(…)`). The methods now live on the prototypes, as in a browser.
+- **DOMPurify sanitised the live page instead of its own copy.** DOMPurify
+  borrows `getElementsByTagName` and the other query methods from `document`
+  and calls them on the document its `DOMParser` made. Those methods ignored
+  `this` and searched the live page, so DOMPurify found the page's own body,
+  stripped forbidden elements and attributes from it (Swagger UI lost its
+  form), and returned the page's markup as each "sanitised" fragment. The
+  document's query methods now search the document they are called on.
+  `el.attributes` is now a `NamedNodeMap`, and the interface exists: without it
+  DOMPurify's clobbering check threw, and React unmounted Swagger UI
+  (`swagger-petstore` 0.000 → 0.931). Neither bug crossed an origin, since
+  both documents belong to the same page. The corruption did reach what the
+  agent was shown.
 
 ## v0.27.0 — 2026-11-28
 
