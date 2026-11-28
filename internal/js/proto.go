@@ -473,6 +473,7 @@ func (b *bridge) installInnerHTML(p *goja.Object) {
 				// has been handed out; parse as the template's own children would
 				// be, then move the result there.
 				setInnerHTML(n, v.String())
+				b.markScriptsStarted(n)
 				for holder.FirstChild != nil {
 					holder.RemoveChild(holder.FirstChild)
 				}
@@ -487,6 +488,7 @@ func (b *bridge) installInnerHTML(p *goja.Object) {
 			}
 			setInnerHTML(n, v.String())
 			b.sealTemplates(n)
+			b.markScriptsStarted(n)
 			// Parsed-in custom elements upgrade like inserted ones — when the
 			// markup lands in a connected tree (a shadow root's included); a
 			// detached parent's or a <template>'s stays inert until inserted.
@@ -526,7 +528,9 @@ func (b *bridge) installElementProto() {
 		func(n *html.Node, v goja.Value) { b.setAttrMut(n, "class", v.String()) })
 
 	b.installInnerHTML(p)
-	b.protoGetter(p, "outerHTML", func(n *html.Node) goja.Value { return vm.ToValue(b.outerHTMLOf(n)) })
+	b.protoProp(p, "outerHTML",
+		func(n *html.Node) goja.Value { return vm.ToValue(b.outerHTMLOf(n)) },
+		func(n *html.Node, v goja.Value) { b.setOuterHTML(n, nullToEmptyString(v)) })
 
 	b.protoGetter(p, "children", func(n *html.Node) goja.Value { return b.htmlCollection(childElements(n)) })
 	b.protoGetter(p, "firstElementChild", func(n *html.Node) goja.Value {

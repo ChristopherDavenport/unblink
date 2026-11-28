@@ -42,6 +42,19 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   is still only a store: nothing is cascaded. The `lit-docs` corpus page's
   recall rose from 0.873 to 0.948.
 
+- **`outerHTML` can be assigned.** The property was getter-only, so in strict
+  mode `el.outerHTML = html` threw a TypeError. docsify mounts that way and
+  never loaded its content (the `docsify-home` and `docsify-quickstart` corpus
+  pages scored 0.000; they now score 0.893 and 0.979). The setter follows the
+  spec: the element is replaced by the parsed markup, using its parent as the
+  parsing context (a `<body>` when the parent is a fragment or a shadow root);
+  a detached element is left alone, and one whose parent is the document throws
+  `NoModificationAllowedError`. Observers see the change and custom elements in
+  the markup upgrade, as with `innerHTML`. A `<script src>` that arrives as
+  markup, through `outerHTML`, `innerHTML` or `insertAdjacentHTML`, is no longer
+  fetched when it is inserted or moved: `insertAdjacentHTML` used to load one,
+  where a browser never runs a script created by the fragment parser.
+
 ## v0.26.0 — 2026-11-28
 
 ### Security

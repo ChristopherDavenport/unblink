@@ -195,14 +195,77 @@ func (b *bridge) insertAdjacentHTML(n *html.Node, position, markup string) {
 	if ctx.Type != html.ElementNode {
 		ctx = &html.Node{Type: html.ElementNode, Data: "div", DataAtom: atom.Div}
 	}
+	for _, c := range b.parseMarkup(ctx, markup) {
+		b.insertAdjacentNode(n, position, c)
+	}
+}
+
+// parseMarkup runs the HTML fragment parser with ctx as the context element and
+// readies the result for insertion: template contents are sealed and every
+// <script> is marked already started. The fragment parser sets that flag in a
+// browser, so a script that arrives as markup never runs, not even when it is
+// later moved into the document.
+func (b *bridge) parseMarkup(ctx *html.Node, markup string) []*html.Node {
 	frag, err := html.ParseFragment(strings.NewReader(markup), ctx)
 	if err != nil {
-		return
+		return nil
 	}
 	for _, c := range frag {
 		b.sealTemplates(c)
-		b.insertAdjacentNode(n, position, c)
+		b.markScriptsStarted(c)
 	}
+	return frag
+}
+
+// markScriptsStarted flags every <script> at or under root as already started,
+// so loadInsertedScript never fetches it.
+func (b *bridge) markScriptsStarted(root *html.Node) {
+	if root.Type == html.ElementNode && root.DataAtom == atom.Script {
+		b.loadedScripts[root] = true
+	}
+	for c := root.FirstChild; c != nil; c = c.NextSibling {
+		b.markScriptsStarted(c)
+	}
+}
+
+// setOuterHTML is the outerHTML setter: n is replaced by the nodes markup parses
+// to, in the context of n's parent (a <body> when the parent is a fragment or a
+// shadow root). A detached element is left alone, and an element whose parent is
+// a document cannot be replaced by markup.
+func (b *bridge) setOuterHTML(n *html.Node, markup string) {
+	parent := n.Parent
+	if parent == nil {
+		return
+	}
+	if b.isDocumentNode(parent) {
+		b.throwDOMException("NoModificationAllowedError", "Failed to set the 'outerHTML' property on 'Element': This element's parent is of type '#document'.")
+		return
+	}
+	ctx := parent
+	if ctx.Type != html.ElementNode {
+		ctx = &html.Node{Type: html.ElementNode, Data: "body", DataAtom: atom.Body}
+	}
+	frag := &html.Node{Type: html.DocumentNode} // a fragment sentinel: insert moves its children
+	for _, c := range b.parseMarkup(ctx, markup) {
+		frag.AppendChild(c)
+	}
+	next := n.NextSibling
+	b.detachMut(n)
+	b.insert(parent, frag, next)
+}
+
+// isDocumentNode reports whether n is a document rather than a fragment: both
+// are DocumentNodes, but a document (this page's, or one DOMParser or
+// createHTMLDocument made) is wrapped by a document facade.
+func (b *bridge) isDocumentNode(n *html.Node) bool {
+	if n == b.doc {
+		return true
+	}
+	if n.Type != html.DocumentNode {
+		return false
+	}
+	o, ok := b.cache[n]
+	return ok && o.Prototype() == b.protoDocument
 }
 
 // insertAdjacentNode splices el at one of beforebegin/afterbegin/beforeend/afterend.
