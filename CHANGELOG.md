@@ -65,6 +65,15 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   process, and interrupts only if the heap is still over it (ADR 0003
   amendment).
 
+- **The render-collapse guard no longer discards a page whose own scripts
+  shorten it to a real summary.** githubstatus.com's jQuery replaces 15 KB of
+  incident history with a 941-byte status summary, under a tenth of the
+  server's text, so the guard returned the server's HTML (corpus recall 0.361;
+  0.990 with the render kept). A render is now discarded only when it also
+  leaves under 512 bytes of content text. The real collapses in the corpus left
+  57 and 96 bytes and are still discarded. The margin is thin and is spelled
+  out in the ADR 0023 amendment.
+
 ## v0.26.0 — 2026-11-28
 
 ### Security

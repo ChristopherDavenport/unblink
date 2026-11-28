@@ -413,8 +413,8 @@ Dependency direction: `page` → capability packages (`fetch`/`ratelimit`/`dom`/
     Chrome is excluded from the denominator so a real article is never
     penalised for the site's menus, sidebar or footer.
   - **Render-collapse guard (ADR 0023).** A one-shot render that leaves under a
-    tenth of a substantial server-rendered page's content text is discarded and
-    the server's document restored (`internal/browser/collapse.go`); the result
+    tenth of a substantial server-rendered page's content text, and under 512
+    bytes of it, is discarded and the server's document restored (`internal/browser/collapse.go`); the result
     reports `render_discarded`. Live session runtimes are never swapped.
   - **Touching inline elements are separate text (`dom.SeparateInlineSiblings`).**
     `<span>Jan</span><span>Mar</span>` is laid out apart by CSS (flex/grid items,

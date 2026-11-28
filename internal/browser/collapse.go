@@ -17,7 +17,7 @@ import (
 // the scripts run and after; on a collapse it throws the rendered DOM away and
 // restores the server's document, and says so.
 //
-// The rule is two conditions, both required:
+// The rule is three conditions, all required:
 //
 //   - collapseMinBefore: the server-rendered document held at least this much
 //     content text. A client-rendered app's shell holds next to none, so the
@@ -26,6 +26,10 @@ import (
 //   - collapseKeep: the rendered document holds under this fraction of it. A
 //     route render, a client-side filter or a paginated table shortens a page;
 //     only an error shell shortens it by an order of magnitude.
+//   - collapseMaxAfter: and under this many bytes in absolute terms. An error,
+//     consent or sign-in shell is a heading and a sentence; a page whose own
+//     scripts replace a long server-rendered history with a short live summary
+//     can keep under a tenth and still be a page.
 //
 // "Content text" is dom.MeasureDocument's Region: text in the main landmark (or
 // the body) outside navigation/banner/footer chrome, hidden or not. Chrome is
@@ -36,11 +40,19 @@ import (
 const (
 	collapseMinBefore = 1000 // bytes, roughly 250 tokens
 	collapseKeep      = 0.10
+	// collapseMaxAfter was set from the real-page corpus (ADR 0023, 2026-11-28
+	// amendment): every collapse it holds left 57-96 bytes, and githubstatus.com,
+	// whose jQuery legitimately swaps 15 KB of incident history for a 941-byte
+	// status summary, is the one legitimate render under the ratio. 512 sits about
+	// five times above the first and less than a factor of two below the second;
+	// the margin on the legitimate side is the thin one.
+	collapseMaxAfter = 512 // bytes
 )
 
 // renderCollapsed is the rule on numbers alone.
 func renderCollapsed(before, after int) bool {
-	return before >= collapseMinBefore && float64(after) < collapseKeep*float64(before)
+	return before >= collapseMinBefore && after < collapseMaxAfter &&
+		float64(after) < collapseKeep*float64(before)
 }
 
 // WithRenderCollapseGuard toggles the render-collapse guard. On by default;
