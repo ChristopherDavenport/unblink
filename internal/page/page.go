@@ -164,13 +164,16 @@ type PageMeta struct {
 	TwitterCard string // twitter:card
 	TwitterSite string // twitter:site
 
-	Links       []Link
-	Forms       []Form
-	Images      []Image
-	Headings    []Heading
-	Controls    []Control    // non-anchor interactive controls (interact targets)
-	Regions     []Region     // semantic landmark regions (banner/nav/main/…)
-	Collections []Collection // auto-detected repeating record-sets (browse → extract schemas)
+	Links []Link
+	Forms []Form
+	// FormlessFields are the fields no form owns (an SPA login or search box): the
+	// same shape as a form's fields, hidden inputs and button-type inputs left out.
+	FormlessFields []Field
+	Images         []Image
+	Headings       []Heading
+	Controls       []Control    // non-anchor interactive controls (interact targets)
+	Regions        []Region     // semantic landmark regions (banner/nav/main/…)
+	Collections    []Collection // auto-detected repeating record-sets (browse → extract schemas)
 }
 
 // Link is an anchor with its href resolved to an absolute URL.
@@ -241,6 +244,12 @@ type Field struct {
 	Invalid     bool     `json:"invalid,omitempty"`
 	Options     []string `json:"options,omitempty"`
 	ID          string   `json:"id,omitempty"` // stable content-hash reference (ADR 0008)
+	// Label is the field's accessible name: aria-labelledby, aria-label, its
+	// <label> (for= or wrapping), title, then placeholder.
+	Label string `json:"label,omitempty"`
+	// Selector is a stable CSS selector the interact tool accepts, the same kind
+	// controls returns. Empty for hidden inputs.
+	Selector string `json:"selector,omitempty"`
 }
 
 // Control is a non-anchor interactive element an agent can drive via the interact

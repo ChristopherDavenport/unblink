@@ -282,8 +282,9 @@ type linksOut struct {
 }
 
 type formsOut struct {
-	Count int         `json:"count"`
-	Forms []page.Form `json:"forms"`
+	Count          int          `json:"count"`
+	Forms          []page.Form  `json:"forms"`
+	FormlessFields []page.Field `json:"formless_fields"`
 }
 
 type findOut struct {

@@ -45,6 +45,18 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   appears, and the result reports `wait_met`. Without them, a result that
   arrives after the page goes quiet (a debounced search, a polled job status)
   was missing from the summary and the agent had to guess when to read again.
+- **`forms` lists fields outside any form, and every field has a label and a
+  selector.** A login or search box a script renders without a `<form>` was
+  only visible in `raw_html`: `controls` skips text inputs, selects,
+  checkboxes and textareas, and `forms` walked `<form>` elements only. The
+  `forms` result now carries `formless_fields` (capped at 200, with
+  `formless_total` and `formless_truncated`), and `browse` counts them as
+  `counts.formless_fields`. Each field, in a form or not, has a `label` (its
+  accessible name from `aria-labelledby`, `aria-label`, `<label for>` or a
+  wrapping `<label>`, `title`, then `placeholder`) and a `selector` the
+  `interact` tool takes. Fill a formless field with `interact`; `submit_form`
+  still submits only real forms and now says so when a page has none. Hidden
+  inputs get no label or selector and are left out of `formless_fields`.
 
 ### Changed
 

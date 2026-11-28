@@ -187,6 +187,7 @@ const (
 	defaultLinksLimit = 200
 	maxLinksLimit     = 1000
 	maxFormsOut       = 100
+	maxFormlessOut    = 200
 	maxControlsOut    = 300
 )
 
@@ -222,17 +223,26 @@ type formsOut struct {
 	Total     int         `json:"total"`
 	Truncated bool        `json:"truncated,omitempty"`
 	Forms     []page.Form `json:"forms"`
+	// FormlessFields are fields no form owns; interact fills them by selector,
+	// submit_form cannot send them.
+	FormlessFields    []page.Field `json:"formless_fields,omitempty"`
+	FormlessTotal     int          `json:"formless_total,omitempty"`
+	FormlessTruncated bool         `json:"formless_truncated,omitempty"`
 }
 
 func (s *Server) handleForms(ctx context.Context, _ *mcp.CallToolRequest, args formsArgs) (*mcp.CallToolResult, formsOut, error) {
-	forms, err := s.browser.Forms(ctx, args.request())
+	forms, formless, err := s.browser.FormsAndFields(ctx, args.request())
 	if err != nil {
 		return errorResult(err), formsOut{}, nil
 	}
-	out := formsOut{Total: len(forms), Forms: forms}
+	out := formsOut{Total: len(forms), Forms: forms, FormlessFields: formless, FormlessTotal: len(formless)}
 	if len(forms) > maxFormsOut {
 		out.Forms = forms[:maxFormsOut]
 		out.Truncated = true
+	}
+	if len(formless) > maxFormlessOut {
+		out.FormlessFields = formless[:maxFormlessOut]
+		out.FormlessTruncated = true
 	}
 	out.Count = len(out.Forms)
 	return s.framedJSON(out), out, nil

@@ -261,7 +261,10 @@ func (s *Server) registerTools() {
 
 	addTool(s, "forms", &mcp.Tool{
 		Annotations: readOnlyAnn,
-		Description: "List the page's forms and their fields (name, type, required, options).",
+		Description: "List the page's forms and their fields (name, label, type, required, options, " +
+			"and a selector the interact tool takes), plus formless_fields: inputs no form owns, such as " +
+			"a script-driven login or search box. Fill a formless field with interact (selector + value); " +
+			"submit_form only submits real forms.",
 	}, s.handleForms)
 
 	addTool(s, "find", &mcp.Tool{

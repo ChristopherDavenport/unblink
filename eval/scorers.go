@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/christopherdavenport/unblink/internal/browser"
@@ -582,6 +583,40 @@ func FormShape(at int, method string, fields []FieldSpec) Scorer {
 			detail += "; " + strings.Join(problems, ", ")
 		}
 		return frac(passed, checks), detail
+	}}
+}
+
+// FormlessFields checks that a forms result lists each wanted field outside any
+// form under its label, with the selector an agent would hand to interact.
+func FormlessFields(at int, wantSelectorByLabel map[string]string) Scorer {
+	return Scorer{Name: "formless-fields", Axis: AxisStructure, Fn: func(tr *Transcript) (float64, string) {
+		r, why, ok := resultAt(tr, at)
+		if !ok {
+			return 0, why
+		}
+		var fo formsOut
+		if err := into(r.sr.Result, &fo); err != nil {
+			return 0, "decode forms: " + err.Error()
+		}
+		got := map[string]string{}
+		for _, f := range fo.FormlessFields {
+			got[f.Label] = f.Selector
+		}
+		passed := 0
+		var problems []string
+		for label, sel := range wantSelectorByLabel {
+			if got[label] == sel {
+				passed++
+			} else {
+				problems = append(problems, fmt.Sprintf("%q:selector=%q≠%q", label, got[label], sel))
+			}
+		}
+		detail := fmt.Sprintf("%d/%d formless fields", passed, len(wantSelectorByLabel))
+		if len(problems) > 0 {
+			sort.Strings(problems)
+			detail += "; " + strings.Join(problems, ", ")
+		}
+		return frac(passed, len(wantSelectorByLabel)), detail
 	}}
 }
 

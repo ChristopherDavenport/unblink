@@ -1336,6 +1336,8 @@ type Counts struct {
 	Images   int `json:"images"`
 	Headings int `json:"headings"`
 	Controls int `json:"controls"`
+	// FormlessFields counts fields outside any form (listed by the forms tool).
+	FormlessFields int `json:"formless_fields,omitempty"`
 }
 
 // PageMetadata groups a page's head metadata into a token-compact object for the
@@ -1403,11 +1405,12 @@ func summarize(p *page.Page) *BrowseResult {
 		SiteName:    p.Meta.SiteName,
 		Lang:        p.Meta.Lang,
 		Counts: Counts{
-			Links:    len(p.Meta.Links),
-			Forms:    len(p.Meta.Forms),
-			Images:   len(p.Meta.Images),
-			Headings: len(p.Meta.Headings),
-			Controls: len(p.Meta.Controls),
+			Links:          len(p.Meta.Links),
+			Forms:          len(p.Meta.Forms),
+			Images:         len(p.Meta.Images),
+			Headings:       len(p.Meta.Headings),
+			Controls:       len(p.Meta.Controls),
+			FormlessFields: len(p.Meta.FormlessFields),
 		},
 		Excerpt:     excerpt,
 		Outline:     truncateOutline(emit.Outline(p)),
@@ -1531,11 +1534,19 @@ func (b *Browser) Links(ctx context.Context, req Request, filter string, interna
 
 // Forms returns req's forms and their fields.
 func (b *Browser) Forms(ctx context.Context, req Request) ([]page.Form, error) {
+	forms, _, err := b.FormsAndFields(ctx, req)
+	return forms, err
+}
+
+// FormsAndFields returns req's forms and the fields no form owns. A formless
+// field can be filled through interact by its selector but not submitted with
+// submit_form, which needs a real form.
+func (b *Browser) FormsAndFields(ctx context.Context, req Request) ([]page.Form, []page.Field, error) {
 	p, _, err := b.resolve(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("browser: forms: %w", err)
+		return nil, nil, fmt.Errorf("browser: forms: %w", err)
 	}
-	return p.Meta.Forms, nil
+	return p.Meta.Forms, p.Meta.FormlessFields, nil
 }
 
 // Controls returns req's non-anchor interactive controls (buttons, role=button,
@@ -1744,6 +1755,9 @@ func (b *Browser) Submit(ctx context.Context, sessionID, formRef string, values 
 	}
 	form, ok := selectForm(cur.Meta.Forms, formRef)
 	if !ok {
+		if len(cur.Meta.Forms) == 0 && len(cur.Meta.FormlessFields) > 0 {
+			return nil, errf(ErrBadInput, "no form on page; its %d fields outside any form cannot be submitted — fill them with interact (selectors from the forms tool) and click the page's own button", len(cur.Meta.FormlessFields))
+		}
 		return nil, errf(ErrBadInput, "no form matching %q (%d forms on page; list them with the forms tool)", formRef, len(cur.Meta.Forms))
 	}
 

@@ -185,6 +185,34 @@ document.getElementById('q').addEventListener('keydown', function (e) {
 	}
 }
 
+// formlessLoginHost serves a login box its script renders with no <form>: the
+// Sign in handler reads the fields and replaces the box with a greeting. Only
+// the forms tool's formless_fields tells an agent the boxes exist and how to
+// address them.
+func formlessLoginHost() Host {
+	return func() (http.Handler, error) {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<!doctype html><html><body>
+<h1>Account</h1><div id="app">loading</div>
+<script>
+document.getElementById('app').innerHTML =
+  '<label for="u">Email address</label><input id="u" type="email">' +
+  '<label>Password <input id="p" type="password"></label>' +
+  '<button id="go">Sign in</button>';
+document.getElementById('go').addEventListener('click', function () {
+  document.getElementById('app').innerHTML = '<p>formless-login-sentinel for ' +
+    document.getElementById('u').value + ': the script read both boxes and rendered this greeting with enough prose to survive reduction.</p>';
+});
+</script></body></html>`)
+		}), nil
+	}
+}
+
 // polledStatusHost serves a job page whose Start button polls /status every
 // 150ms; the fourth poll reports done and the page renders the result. The gaps
 // between polls outlast the settle's quiet window, so only interact's wait_for
@@ -1136,6 +1164,29 @@ func cases() []Case {
 			Scorers: []Scorer{
 				InteractChanged(2, true),
 				Recall(3, "keydown-results-sentinel", "pomegranate"),
+			},
+			Floor:    0.9,
+			MustPass: true,
+		},
+		{
+			// A script-rendered login outside any form: forms lists the boxes under
+			// their labels with selectors, interact fills them and clicks Sign in.
+			Name:    "formless-login-interact",
+			Host:    formlessLoginHost(),
+			Browser: []browser.Option{browser.WithJS(2 * time.Second)},
+			Steps: []Step{
+				{Tool: "session", Args: map[string]any{"action": "new", "session": "fl"}},
+				{Tool: "browse", Path: "/", Args: map[string]any{"session": "fl"}},
+				{Tool: "forms", Args: map[string]any{"session": "fl", "use_current": true}},
+				{Tool: "interact", Args: map[string]any{"session": "fl", "selector": "#u", "event": "input", "value": "ada@example.com"}},
+				{Tool: "interact", Args: map[string]any{"session": "fl", "selector": "#p", "event": "input", "value": "hunter22"}},
+				{Tool: "interact", Args: map[string]any{"session": "fl", "selector": "#go"}},
+				{Tool: "read", Args: map[string]any{"session": "fl", "use_current": true, "mode": "full"}},
+			},
+			Scorers: []Scorer{
+				FormlessFields(2, map[string]string{"Email address": "#u", "Password": "#p"}),
+				InteractChanged(5, true),
+				Recall(6, "formless-login-sentinel for ada@example.com"),
 			},
 			Floor:    0.9,
 			MustPass: true,
