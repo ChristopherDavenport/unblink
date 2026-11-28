@@ -266,7 +266,7 @@ func (b *bridge) invokeLifecycleArgs(n *html.Node, name string, args ...goja.Val
 		return
 	}
 	if fn, ok := goja.AssertFunction(o.Get(name)); ok {
-		b.callSafe(fn, o, args...)
+		b.callReporting(fn, o, args...)
 	}
 }
 

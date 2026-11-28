@@ -647,8 +647,8 @@ func (b *bridge) installElementProto() {
 
 	// Pointer-capture no-op stubs. There is no layout engine, but press-based
 	// widgets (react-aria's usePress) call setPointerCapture(e.pointerId) inside
-	// their pointerdown handler — without these the call throws and callSafe
-	// silently swallows it, aborting press setup.
+	// their pointerdown handler — without these the call throws, aborting
+	// press setup.
 	b.protoMethod(p, "setPointerCapture", func(n *html.Node, _ goja.FunctionCall) goja.Value { return goja.Undefined() })
 	b.protoMethod(p, "releasePointerCapture", func(n *html.Node, _ goja.FunctionCall) goja.Value { return goja.Undefined() })
 	b.protoMethod(p, "hasPointerCapture", func(n *html.Node, _ goja.FunctionCall) goja.Value { return b.vm.ToValue(false) })

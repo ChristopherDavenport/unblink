@@ -109,7 +109,7 @@ func (b *bridge) flushMutations() {
 		}
 		records := obs.queue
 		obs.queue = nil
-		b.callSafe(obs.callback, goja.Undefined(), b.recordList(records))
+		b.callReporting(obs.callback, goja.Undefined(), b.recordList(records))
 	}
 }
 

@@ -246,8 +246,10 @@ func (b *bridge) reflectConstruct(ctor *goja.Object) {
 	if b.reflectConstructFn == nil {
 		return
 	}
+	// A constructor that throws is reported like any reaction: window.onerror,
+	// then the diagnostics.
 	if _, err := b.reflectConstructFn(goja.Undefined(), ctor, b.vm.NewArray(), ctor); err != nil {
-		b.recordError(err)
+		b.reportException(err)
 	}
 }
 
@@ -266,7 +268,7 @@ func (b *bridge) observedAttrs(tag string, ctor *goja.Object) map[string]bool {
 
 func (b *bridge) invokeAttrChanged(o *goja.Object, name string, oldVal, newVal goja.Value) {
 	if fn, ok := goja.AssertFunction(o.Get("attributeChangedCallback")); ok {
-		b.callSafe(fn, o, b.vm.ToValue(name), oldVal, newVal, goja.Null())
+		b.callReporting(fn, o, b.vm.ToValue(name), oldVal, newVal, goja.Null())
 	}
 }
 
@@ -297,7 +299,7 @@ func (b *bridge) invokeLifecycle(n *html.Node, name string) {
 		return
 	}
 	if fn, ok := goja.AssertFunction(o.Get(name)); ok {
-		b.callSafe(fn, o)
+		b.callReporting(fn, o)
 	}
 }
 

@@ -20,6 +20,18 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   are now re-armed one tick at a time in the same queue. `clearTimeout` and
   `clearInterval` share one id space, as in browsers.
 
+- **Exceptions thrown by custom element reactions and observer callbacks are
+  now reported.** A throwing `connectedCallback`, `disconnectedCallback`,
+  `attributeChangedCallback`, custom element constructor, form-associated
+  callback or `MutationObserver` callback was silently
+  discarded, so a component that never rendered left no trace in `js_errors`.
+  They now go where an uncaught error in an event listener goes:
+  `window.onerror` and `error` listeners first, then `js_errors` unless a
+  handler took responsibility. The engine still carries on with the next
+  callback. This is how the `lit-docs` corpus page's missing code editor
+  became visible: Lit's `createRenderRoot` throws on shadow roots without
+  `adoptedStyleSheets`.
+
 ## v0.26.0 — 2026-11-28
 
 ### Security

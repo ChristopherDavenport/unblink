@@ -423,8 +423,9 @@ func (b *bridge) invokePhase(entry pathEntry, ev *domEvent, filter phaseFilter) 
 				continue
 			}
 		}
-		// The in-passive-listener flag covers exactly this callback. callSafe
-		// recovers a throwing listener, so the restore below always runs.
+		// The in-passive-listener flag covers exactly this callback.
+		// callReporting recovers a throwing listener, so the restore below
+		// always runs.
 		prevPassive := ev.passiveActive
 		ev.passiveActive = le.passive
 		if le.handler != nil {
@@ -584,11 +585,6 @@ func (b *bridge) dispatchUserEvent(arg goja.Value, target goja.Value, run func(*
 		b.throwDOMException("InvalidStateError", "The event has not been initialized.")
 	}
 	return run(b.wrapEvent(o, target))
-}
-
-func (b *bridge) callSafe(fn goja.Callable, this goja.Value, args ...goja.Value) {
-	defer func() { _ = recover() }()
-	_, _ = fn(this, args...)
 }
 
 // docReadyState is the value of document.readyState.
