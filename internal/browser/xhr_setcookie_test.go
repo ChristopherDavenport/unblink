@@ -109,6 +109,80 @@ x.send();
 	}
 }
 
+// TestRenderScriptCannotUnmaskHttpOnlyCookie writes same-named cookies from page
+// JS around a server's HttpOnly cookie. A write on another path once cleared the
+// HttpOnly marker for the name, so the next document.cookie read exposed the
+// server's value. Only a cookie on another path may be stored (an overwrite, a
+// delete and an HttpOnly-flagged write are ignored), document.cookie shows only
+// what the page may see, and the server still receives its own cookie.
+func TestRenderScriptCannotUnmaskHttpOnlyCookie(t *testing.T) {
+	const secret = "s3cr3t-session-value"
+	cases := []struct {
+		name, page, script, wantDoc, wantServer string
+	}{
+		{
+			name:       "other path then read",
+			page:       "/page",
+			script:     `document.cookie = 'sid=x; path=/zzz';`,
+			wantDoc:    "doccookie=()",
+			wantServer: "sid=" + secret,
+		},
+		{
+			name: "overwrite, delete and HttpOnly writes ignored",
+			page: "/app/page",
+			script: `document.cookie = 'sid=x; path=/app';
+document.cookie = 'sid=forged; path=/';
+document.cookie = 'sid=; path=/; max-age=0';
+document.cookie = 'late=1; path=/; HttpOnly';`,
+			wantDoc:    "doccookie=(sid=x)",
+			wantServer: "sid=" + secret,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var whoami atomic.Value
+			mux := http.NewServeMux()
+			mux.HandleFunc(tc.page, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Add("Set-Cookie", "sid="+secret+"; Path=/; HttpOnly")
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = io.WriteString(w, `<!doctype html><html><body><div id="out">loading</div>
+<script>
+`+tc.script+`
+var seen = document.cookie;
+fetch('/whoami').then(function () {
+  document.getElementById('out').innerHTML = '<article><h1>cookie probe</h1><p>doccookie=(' + seen +
+    '); rendered with enough prose for the reducer to keep this content around.</p></article>';
+});
+</script></body></html>`)
+			})
+			mux.HandleFunc("/whoami", func(w http.ResponseWriter, r *http.Request) {
+				whoami.Store(r.Header.Get("Cookie"))
+				_, _ = io.WriteString(w, "checked")
+			})
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+
+			b, err := browser.New(browser.WithJS(3*time.Second), browser.WithJSAllowPrivate(true), browser.WithAllowPrivate(true))
+			if err != nil {
+				t.Fatalf("new browser: %v", err)
+			}
+			r, err := b.Read(context.Background(), browser.Request{URL: srv.URL + tc.page, Render: true}, "full", 6000, "")
+			if err != nil {
+				t.Fatalf("read: %v", err)
+			}
+			if strings.Contains(r.Markdown, secret) {
+				t.Errorf("HttpOnly cookie value leaked to page JS:\n%s", r.Markdown)
+			}
+			if !strings.Contains(r.Markdown, tc.wantDoc) {
+				t.Errorf("want %q in output; got:\n%s", tc.wantDoc, r.Markdown)
+			}
+			if got, _ := whoami.Load().(string); got != tc.wantServer {
+				t.Errorf("server received Cookie %q, want %q", got, tc.wantServer)
+			}
+		})
+	}
+}
+
 // TestRenderXHRUserDefinedCharsetIsBinarySafe serves a binary body as text/*
 // (which the fetch layer charset-transcodes) and reads it back with the
 // x-user-defined idiom: the page must get the server's original octets.

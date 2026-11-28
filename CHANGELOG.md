@@ -5,6 +5,24 @@ All notable changes are recorded here. Earlier history lives in the phase log of
 
 ## Unreleased
 
+### Security
+
+- **Untrusted page JavaScript could read an HttpOnly cookie.** Affected versions:
+  v0.16.0 (the first public release) through v0.26.0. The cookie jar recorded
+  HttpOnly as a set of names per domain, and any write of the same name without
+  HttpOnly removed the name from it, including a write from `document.cookie`.
+  A page that ran `document.cookie = "sid=x; path=/elsewhere"` could then read
+  the server's HttpOnly `sid` through `document.cookie` and send it to any
+  origin; a same-path write could also overwrite or delete it. It needed
+  JavaScript rendering (the default) and hostile script on a page of the
+  cookie's site (a third-party script the page includes is enough);
+  `--disable-js` was not affected. HttpOnly is now recorded on
+  each stored cookie, and `document.cookie` follows RFC 6265bis: a read hides
+  exactly the HttpOnly cookies the page's URL sees (a same-named cookie on
+  another path stays visible), and a write is ignored when it carries
+  `HttpOnly` or would replace or delete an HttpOnly cookie with the same name,
+  domain and path. A server's `Set-Cookie` can still replace one.
+
 ### Added
 
 - **`CompressionStream` and `DecompressionStream`.** They were left out until a

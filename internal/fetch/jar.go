@@ -13,23 +13,20 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
-// trackingJar wraps an http.CookieJar to remember which cookies were set with the
-// HttpOnly attribute. The stdlib net/http/cookiejar discards HttpOnly on read — its
-// Cookies method returns only Name=Value — so without this a server-set HttpOnly
-// session cookie would be readable by page JavaScript through document.cookie,
-// contrary to real-browser behavior. All storage and public-suffix scoping stays in
-// the wrapped jar; this decorator only records HttpOnly cookie names by scope so the
-// document.cookie bridge can hide them.
+// trackingJar wraps an http.CookieJar to remember each stored cookie's identity
+// and the attributes the stdlib net/http/cookiejar drops on read. Its Cookies
+// returns only Name=Value — no Domain, Path or HttpOnly — so without this a
+// server-set HttpOnly session cookie would be readable by page JavaScript through
+// document.cookie, contrary to real-browser behavior, and an exact delete could
+// not name the (domain, path, name) an entry was stored under (see ClearCookies).
+// All storage and public-suffix scoping stays in the wrapped jar.
 //
-// It also records the identity of every stored cookie (entries), because the
-// stdlib jar cannot enumerate them and its Cookies returns no Domain or Path: an
-// exact delete needs the (domain, path, name) the entry was stored under, which a
-// caller holding only Name=Value cannot reconstruct (see ClearCookies).
+// mu is held across the wrapped jar's calls too, so a script write's HttpOnly
+// check and the write itself are one step against concurrent HTTP responses.
 type trackingJar struct {
 	http.CookieJar
-	mu       sync.Mutex
-	httpOnly map[string]map[string]bool // scope domain -> set of HttpOnly cookie names
-	entries  map[entryKey]entryInfo
+	mu      sync.Mutex
+	entries map[entryKey]entryInfo
 }
 
 // entryKey is a cookie's identity in net/http/cookiejar. HostOnly is not part of
@@ -37,8 +34,18 @@ type trackingJar struct {
 // cookie are the same entry, the later write replacing the earlier.
 type entryKey struct{ domain, path, name string }
 
-// entryInfo is what deciding visibility needs beyond the key.
-type entryInfo struct{ hostOnly, secure bool }
+// entryInfo is what deciding visibility and HttpOnly needs beyond the key. The
+// value lets a read pair the jar's Name=Value results with entries; expires is
+// zero for a session cookie.
+type entryInfo struct {
+	hostOnly, secure, httpOnly bool
+	value                      string
+	expires                    time.Time
+}
+
+func (e entryInfo) expired(now time.Time) bool {
+	return !e.expires.IsZero() && !e.expires.After(now)
+}
 
 // wrapTrackingJar wraps inner unless it is nil or already a *trackingJar (clients
 // share one jar via Client.Jar(), so re-wrapping must be idempotent).
@@ -49,80 +56,145 @@ func wrapTrackingJar(inner http.CookieJar) http.CookieJar {
 	if _, ok := inner.(*trackingJar); ok {
 		return inner
 	}
-	return &trackingJar{
-		CookieJar: inner,
-		httpOnly:  make(map[string]map[string]bool),
-		entries:   make(map[entryKey]entryInfo),
-	}
-}
-
-// cookieScope is the domain a cookie applies to: its explicit Domain attribute
-// (leading dot stripped) or, when host-only, the request host.
-func cookieScope(u *url.URL, ck *http.Cookie) string {
-	d := strings.TrimPrefix(strings.ToLower(ck.Domain), ".")
-	if d == "" {
-		d = strings.ToLower(u.Hostname())
-	}
-	return d
+	return &trackingJar{CookieJar: inner, entries: make(map[entryKey]entryInfo)}
 }
 
 func (j *trackingJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
-	host, hostOK := jarHost(u)
-	now := time.Now()
 	j.mu.Lock()
-	for _, ck := range cookies {
-		if hostOK {
+	defer j.mu.Unlock()
+	j.setLocked(u, cookies)
+}
+
+func (j *trackingJar) setLocked(u *url.URL, cookies []*http.Cookie) {
+	if host, ok := jarHost(u); ok {
+		now := time.Now()
+		for _, ck := range cookies {
 			j.recordEntry(host, u.Path, ck, now)
 		}
-		scope := cookieScope(u, ck)
-		names := j.httpOnly[scope]
-		if ck.HttpOnly {
-			if names == nil {
-				names = make(map[string]bool)
-				j.httpOnly[scope] = names
-			}
-			names[ck.Name] = true
-		} else if names != nil {
-			delete(names, ck.Name) // re-set without HttpOnly makes it visible again
-		}
 	}
-	j.mu.Unlock()
 	j.CookieJar.SetCookies(u, cookies)
 }
 
-// IsHTTPOnly reports whether a cookie named name, scoped to host, was set HttpOnly
-// (and so must be hidden from document.cookie). It matches host-only and domain
-// cookies the same way the jar does on read.
-func (j *trackingJar) IsHTTPOnly(host, name string) bool {
-	host = strings.ToLower(host)
+// SetCookiesFromScript stores cookies written through a non-HTTP API
+// (document.cookie) under RFC 6265bis 5.6's rules for one: a cookie carrying
+// HttpOnly is ignored, and so is one that would replace or delete a live HttpOnly
+// entry (the same domain, path and name). Other entries are not touched.
+func (j *trackingJar) SetCookiesFromScript(u *url.URL, cookies []*http.Cookie) {
+	host, ok := jarHost(u)
+	if !ok {
+		return
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	for scope, names := range j.httpOnly {
-		if names[name] && (host == scope || strings.HasSuffix(host, "."+scope)) {
-			return true
+	now := time.Now()
+	kept := make([]*http.Cookie, 0, len(cookies))
+	for _, ck := range cookies {
+		if ck.HttpOnly {
+			continue
+		}
+		key, _, ok := j.keyFor(host, u.Path, ck)
+		if !ok {
+			continue
+		}
+		if e, found := j.entries[key]; found && e.httpOnly && !e.expired(now) {
+			continue
+		}
+		kept = append(kept, ck)
+	}
+	if len(kept) > 0 {
+		j.setLocked(u, kept)
+	}
+}
+
+// ScriptCookies returns the cookies a request to u would carry minus the
+// HttpOnly ones: what document.cookie may show. The wrapped jar returns
+// Name=Value pairs only, so each is paired with a visible entry of the same name
+// and value, a non-HttpOnly one first; a pair no entry accounts for is withheld
+// when any visible entry of that name is HttpOnly.
+func (j *trackingJar) ScriptCookies(u *url.URL) []*http.Cookie {
+	host, ok := jarHost(u)
+	if !ok {
+		return nil
+	}
+	path := u.Path
+	if path == "" {
+		path = "/"
+	}
+	https := u.Scheme == "https"
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	cs := j.Cookies(u)
+	now := time.Now()
+	type nameValue struct{ name, value string }
+	// For each name=value, how many visible entries are (not) HttpOnly.
+	plain := map[nameValue]int{}
+	hidden := map[nameValue]int{}
+	httpOnlyName := map[string]bool{}
+	for k, e := range j.entries {
+		if e.expired(now) || !e.visible(k, https, host, path) {
+			continue
+		}
+		nv := nameValue{k.name, e.value}
+		if e.httpOnly {
+			hidden[nv]++
+			httpOnlyName[k.name] = true
+		} else {
+			plain[nv]++
 		}
 	}
-	return false
+	out := make([]*http.Cookie, 0, len(cs))
+	for _, ck := range cs {
+		nv := nameValue{ck.Name, ck.Value}
+		switch {
+		case plain[nv] > 0:
+			plain[nv]--
+			out = append(out, ck)
+		case hidden[nv] > 0:
+			hidden[nv]--
+		case !httpOnlyName[ck.Name]:
+			out = append(out, ck)
+		}
+	}
+	return out
 }
 
 // recordEntry mirrors how net/http/cookiejar stores (or deletes) ck received from
 // host at reqPath, so entries holds the same keys the jar does. A cookie the jar
 // would reject is not recorded. Callers hold j.mu.
 func (j *trackingJar) recordEntry(host, reqPath string, ck *http.Cookie, now time.Time) {
-	domain, hostOnly, ok := cookieDomain(host, ck.Domain)
+	key, hostOnly, ok := j.keyFor(host, reqPath, ck)
 	if !ok {
 		return
+	}
+	var expires time.Time
+	switch {
+	case ck.MaxAge < 0:
+		delete(j.entries, key)
+		return
+	case ck.MaxAge > 0:
+		expires = now.Add(time.Duration(ck.MaxAge) * time.Second)
+	case !ck.Expires.IsZero():
+		if !ck.Expires.After(now) {
+			delete(j.entries, key)
+			return
+		}
+		expires = ck.Expires
+	}
+	j.entries[key] = entryInfo{hostOnly: hostOnly, secure: ck.Secure, httpOnly: ck.HttpOnly, value: ck.Value, expires: expires}
+}
+
+// keyFor is the entry key net/http/cookiejar stores ck under when received from
+// host at reqPath, whether it is host-only, and false when the jar would reject it.
+func (j *trackingJar) keyFor(host, reqPath string, ck *http.Cookie) (entryKey, bool, bool) {
+	domain, hostOnly, ok := cookieDomain(host, ck.Domain)
+	if !ok {
+		return entryKey{}, false, false
 	}
 	path := ck.Path
 	if path == "" || path[0] != '/' {
 		path = defaultCookiePath(reqPath)
 	}
-	key := entryKey{domain: domain, path: path, name: ck.Name}
-	if ck.MaxAge < 0 || (ck.MaxAge == 0 && !ck.Expires.IsZero() && !ck.Expires.After(now)) {
-		delete(j.entries, key)
-		return
-	}
-	j.entries[key] = entryInfo{hostOnly: hostOnly, secure: ck.Secure}
+	return entryKey{domain: domain, path: path, name: ck.Name}, hostOnly, true
 }
 
 // clearVisible deletes every stored cookie a request to u would carry, each by
@@ -139,6 +211,7 @@ func (j *trackingJar) clearVisible(u *url.URL) {
 	}
 	https := u.Scheme == "https"
 	j.mu.Lock()
+	defer j.mu.Unlock()
 	var expire []*http.Cookie
 	for k, e := range j.entries {
 		if !e.visible(k, https, host, path) {
@@ -150,8 +223,7 @@ func (j *trackingJar) clearVisible(u *url.URL) {
 		}
 		expire = append(expire, c)
 	}
-	j.mu.Unlock()
-	j.SetCookies(u, expire)
+	j.setLocked(u, expire)
 }
 
 // visible is net/http/cookiejar's send rule (RFC 6265 5.4): domain, path and

@@ -37,7 +37,7 @@ func TestPublicSuffixJarRejectsSupercookie(t *testing.T) {
 	}
 }
 
-// TestTrackingJarRecordsHttpOnly confirms the HttpOnly-name tracking that lets the
+// TestTrackingJarRecordsHttpOnly confirms the HttpOnly tracking that lets the
 // document.cookie bridge hide HttpOnly cookies (the stdlib jar drops the flag on
 // read, so without this an HttpOnly session cookie would be visible to page JS).
 func TestTrackingJarRecordsHttpOnly(t *testing.T) {
@@ -50,19 +50,128 @@ func TestTrackingJarRecordsHttpOnly(t *testing.T) {
 		t.Fatalf("jar is %T, want *trackingJar", c.Jar())
 	}
 	tj.SetCookies(jarURL(t, "https://example.com/"), []*http.Cookie{
-		{Name: "sid", Value: "s", HttpOnly: true, Path: "/"},
+		{Name: "sid", Value: "s", HttpOnly: true, Path: "/", Domain: "example.com"},
 		{Name: "theme", Value: "dark", Path: "/"},
 	})
-	if !tj.IsHTTPOnly("example.com", "sid") {
-		t.Error("HttpOnly cookie sid was not recorded")
-	}
-	if tj.IsHTTPOnly("example.com", "theme") {
-		t.Error("non-HttpOnly cookie theme was wrongly recorded as HttpOnly")
+	if got := scriptPairs(tj, "https://example.com/"); !slices.Equal(got, []string{"theme=dark"}) {
+		t.Errorf("script sees %v, want only theme=dark", got)
 	}
 	// A subdomain read still hides the domain-scoped HttpOnly cookie.
-	if !tj.IsHTTPOnly("app.example.com", "sid") {
-		t.Error("HttpOnly sid not hidden for a subdomain read")
+	if got := scriptPairs(tj, "https://app.example.com/"); len(got) != 0 {
+		t.Errorf("subdomain script read sees %v, want nothing", got)
 	}
+}
+
+// TestScriptWriteCannotUnmaskHttpOnly covers RFC 6265bis 5.6's non-HTTP API
+// rules. The HttpOnly flag once lived in a per-name set that any same-named
+// write cleared, so writing sid on another path exposed the server's HttpOnly sid.
+func TestScriptWriteCannotUnmaskHttpOnly(t *testing.T) {
+	const site = "https://www.example.com/"
+	fresh := func(t *testing.T) *trackingJar {
+		t.Helper()
+		c, err := New()
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		tj := c.Jar().(*trackingJar)
+		tj.SetCookies(jarURL(t, site), []*http.Cookie{{Name: "sid", Value: "secret", Path: "/", HttpOnly: true}})
+		return tj
+	}
+	script := func(t *testing.T, tj *trackingJar, raw string, cks ...*http.Cookie) {
+		t.Helper()
+		tj.SetCookiesFromScript(jarURL(t, raw), cks)
+	}
+	all := func(t *testing.T, tj *trackingJar, raw string) []string {
+		t.Helper()
+		var out []string
+		for _, ck := range tj.Cookies(jarURL(t, raw)) {
+			out = append(out, ck.Name+"="+ck.Value)
+		}
+		return out
+	}
+
+	t.Run("same name on another path", func(t *testing.T) {
+		tj := fresh(t)
+		script(t, tj, site, &http.Cookie{Name: "sid", Value: "x", Path: "/zzz"})
+		if got := scriptPairs(tj, site); len(got) != 0 {
+			t.Errorf("script read at / sees %v, want nothing", got)
+		}
+		// Both entries are sent at /zzz; the script sees only its own.
+		if got := all(t, tj, site+"zzz"); !slices.Equal(got, []string{"sid=x", "sid=secret"}) {
+			t.Errorf("jar sends %v at /zzz", got)
+		}
+		if got := scriptPairs(tj, site+"zzz"); !slices.Equal(got, []string{"sid=x"}) {
+			t.Errorf("script read at /zzz sees %v, want [sid=x]", got)
+		}
+	})
+	t.Run("overwrite, delete and Domain twin are ignored", func(t *testing.T) {
+		tj := fresh(t)
+		script(t, tj, site, &http.Cookie{Name: "sid", Value: "forged", Path: "/"})
+		script(t, tj, site+"a/b", &http.Cookie{Name: "sid", Value: "dflt"}) // default path /a: a new entry
+		script(t, tj, site, &http.Cookie{Name: "sid", Path: "/", MaxAge: -1})
+		script(t, tj, site, &http.Cookie{Name: "sid", Path: "/", Expires: time.Now().Add(-time.Hour)})
+		// The stdlib keys host-only and Domain=host cookies alike, so this would replace it.
+		script(t, tj, site, &http.Cookie{Name: "sid", Value: "twin", Path: "/", Domain: "www.example.com"})
+		if got := all(t, tj, site); !slices.Equal(got, []string{"sid=secret"}) {
+			t.Errorf("jar sends %v at /, want the untouched HttpOnly cookie", got)
+		}
+		if got := scriptPairs(tj, site+"a/"); !slices.Equal(got, []string{"sid=dflt"}) {
+			t.Errorf("script read at /a/ sees %v, want [sid=dflt]", got)
+		}
+	})
+	t.Run("HttpOnly-flagged write is ignored", func(t *testing.T) {
+		tj := fresh(t)
+		script(t, tj, site, &http.Cookie{Name: "late", Value: "1", Path: "/", HttpOnly: true})
+		if got := all(t, tj, site); slices.Contains(got, "late=1") {
+			t.Errorf("an HttpOnly script write was stored: %v", got)
+		}
+	})
+	t.Run("parent-domain HttpOnly stays hidden beside a host cookie", func(t *testing.T) {
+		tj := fresh(t)
+		tj.SetCookies(jarURL(t, site), []*http.Cookie{{Name: "tok", Value: "p", Path: "/", Domain: "example.com", HttpOnly: true}})
+		script(t, tj, "https://app.example.com/", &http.Cookie{Name: "tok", Value: "mine", Path: "/"})
+		if got := scriptPairs(tj, "https://app.example.com/"); !slices.Equal(got, []string{"tok=mine"}) {
+			t.Errorf("script read sees %v, want [tok=mine]", got)
+		}
+	})
+	t.Run("same name and value on two entries", func(t *testing.T) {
+		tj := fresh(t)
+		script(t, tj, site, &http.Cookie{Name: "sid", Value: "secret", Path: "/a"})
+		if got := scriptPairs(tj, site+"a"); !slices.Equal(got, []string{"sid=secret"}) {
+			t.Errorf("script read at /a sees %v, want the script's own entry once", got)
+		}
+	})
+	t.Run("HTTP may replace an HttpOnly cookie", func(t *testing.T) {
+		tj := fresh(t)
+		tj.SetCookies(jarURL(t, site), []*http.Cookie{{Name: "sid", Value: "open", Path: "/"}})
+		if got := scriptPairs(tj, site); !slices.Equal(got, []string{"sid=open"}) {
+			t.Errorf("script read sees %v, want [sid=open]", got)
+		}
+		script(t, tj, site, &http.Cookie{Name: "sid", Value: "mine", Path: "/"})
+		if got := scriptPairs(tj, site); !slices.Equal(got, []string{"sid=mine"}) {
+			t.Errorf("script could not overwrite a non-HttpOnly cookie: %v", got)
+		}
+	})
+	t.Run("expired HttpOnly entry no longer blocks", func(t *testing.T) {
+		tj := fresh(t)
+		k := entryKey{domain: "www.example.com", path: "/", name: "sid"}
+		e := tj.entries[k]
+		e.expires = time.Now().Add(-time.Second)
+		tj.entries[k] = e
+		script(t, tj, site, &http.Cookie{Name: "sid", Value: "mine", Path: "/"})
+		if got := all(t, tj, site); !slices.Equal(got, []string{"sid=mine"}) {
+			t.Errorf("jar sends %v, want the script's cookie", got)
+		}
+	})
+}
+
+func scriptPairs(tj *trackingJar, raw string) []string {
+	u, _ := url.Parse(raw)
+	var out []string
+	for _, ck := range tj.ScriptCookies(u) {
+		out = append(out, ck.Name+"="+ck.Value)
+	}
+	return out
 }
 
 func jarURL(t *testing.T, s string) *url.URL {
@@ -166,6 +275,18 @@ func TestTrackedEntriesMatchStdlibVisibility(t *testing.T) {
 				}
 			}
 		}
+		var script, wantScript []string
+		for _, ck := range tj.ScriptCookies(u) {
+			script = append(script, ck.Name)
+		}
+		for _, n := range want {
+			if n != "ho" { // the fixture's one HttpOnly cookie
+				wantScript = append(wantScript, n)
+			}
+		}
+		if !slices.Equal(script, wantScript) {
+			t.Errorf("%s: script sees %v, want %v", raw, script, wantScript)
+		}
 		sort.Strings(want)
 		sort.Strings(got)
 		if !slices.Equal(got, want) {
@@ -229,7 +350,8 @@ func TestClearCookiesKeepsUnseenSecureAndHttpOnly(t *testing.T) {
 	jar.SetCookies(jarURL(t, "https://www.example.com/"), []*http.Cookie{{Name: "ho2", Value: "1", Path: "/keep", HttpOnly: true}})
 	c.ClearCookies(jarURL(t, "https://www.example.com/app/"))
 	tj := jar.(*trackingJar)
-	if !jarHas(jar.Cookies(jarURL(t, "https://www.example.com/keep")), "ho2") || !tj.IsHTTPOnly("www.example.com", "ho2") {
+	keep := "https://www.example.com/keep"
+	if !jarHas(jar.Cookies(jarURL(t, keep)), "ho2") || slices.Contains(scriptPairs(tj, keep), "ho2=1") {
 		t.Error("an HttpOnly cookie on a path the clear could not see lost its entry or its marker")
 	}
 }
