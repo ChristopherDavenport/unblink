@@ -111,6 +111,18 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   `dismiss` makes confirm return false and prompt null, `prompt_text` is what
   a prompt returns, and `accept` makes a prompt return its default value.
   Without them the answers are as before.
+- **`interact` says what the action changed.** The result had only
+  `changed: true`, so an agent compared two summaries to learn that a menu had
+  opened or a checkbox was now checked. New `diff` lists the controls, links,
+  form fields and headings the action `added` and `removed` (each as `{id,
+  kind, text, selector}`, links with `href`), the state `changed` on those
+  still there (`{…, field, before, after}` for checked, expanded, pressed,
+  selected, disabled, invalid and value; a password's value is never shown),
+  and `text`: how many text blocks appeared and went, quoting the first three
+  new ones. Each list holds at most 25 entries, with `truncated` counting the
+  rest; a batch's diff spans the whole batch, and `diff` is absent when nothing
+  it lists changed. Fields are matched by type, name and label rather than
+  their id, which hashes the value being typed.
 
 ### Changed
 

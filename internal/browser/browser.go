@@ -1901,11 +1901,14 @@ func (b *Browser) Submit(ctx context.Context, sessionID, formRef string, values 
 
 // InteractResult reports the outcome of an interact call.
 type InteractResult struct {
-	Summary  *BrowseResult  `json:"summary"`
-	Selector string         `json:"selector"`
-	Event    string         `json:"event"`
-	Matched  bool           `json:"matched"` // the selector resolved to a node during dispatch
-	Changed  bool           `json:"changed"` // the live DOM differs from before the action
+	Summary  *BrowseResult `json:"summary"`
+	Selector string        `json:"selector"`
+	Event    string        `json:"event"`
+	Matched  bool          `json:"matched"` // the selector resolved to a node during dispatch
+	Changed  bool          `json:"changed"` // the live DOM differs from before the action
+	// Diff is what the action changed among the page's controls, links, fields
+	// and headings, and in its text; absent when nothing it lists changed.
+	Diff     *InteractDiff  `json:"diff,omitempty"`
 	Controls []page.Control `json:"controls,omitempty"`
 	// JSErrors are uncaught script errors recorded while this interaction ran
 	// (capped) — a handler that threw is visible instead of a silent no-op.
@@ -2043,6 +2046,15 @@ func (b *Browser) Interact(ctx context.Context, req InteractRequest) (*InteractR
 	// reported false. Version read errors degrade to Changed=true (never
 	// under-report). A freshly opened runtime replays scripts before v0 is
 	// read, so first-interact bracketing still covers only the dispatch.
+	//
+	// The diff's "before" is the live page as the action finds it — not the
+	// session's stored page, which may predate the runtime (a fresh one replays
+	// the load) or the page's own work since the last call. Free when the live
+	// DOM has not changed since it was last snapshotted.
+	before, err := b.refreshFromLive(ctx, sess, lc)
+	if err != nil || before == nil {
+		before = cur
+	}
 	v0, v0err := lc.DOMVersion(ctx)
 	out := &InteractResult{RenderWasDiscarded: wasDiscarded}
 	var waitMet bool
@@ -2111,6 +2123,9 @@ func (b *Browser) Interact(ctx context.Context, req InteractRequest) (*InteractR
 	}
 	out.Summary = summarize(np)
 	out.Changed = v0err != nil || v1err != nil || v1 != v0
+	if out.Changed {
+		out.Diff = diffPages(before, np)
+	}
 	out.Controls = np.Meta.Controls
 	if req.WaitFor != "" || req.WaitText != "" {
 		out.WaitMet = &waitMet
