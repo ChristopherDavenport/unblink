@@ -111,19 +111,38 @@ func newReplay(dir string, a *archive) *replay {
 		r.anyPath[pathKey("", u)] = true
 	}
 	// A key Chromium both failed and completed (an aborted request re-issued) is
-	// answered from the completed exchanges only.
+	// answered from the completed exchanges only. Of those, a GET recorded both
+	// with an empty body and with a real one is answered from the real ones:
+	// Chromium records a <link rel=prefetch> as a completed exchange whose body
+	// it never hands over, and the page's own load of the same script must not
+	// get those zero bytes, first or as the sticky last response.
 	for k, es := range r.exact {
-		var ok []*entry
+		var ok, full []*entry
 		for _, e := range es {
-			if e.Failed == "" {
-				ok = append(ok, e)
+			if e.Failed != "" {
+				continue
 			}
+			ok = append(ok, e)
+			if !e.recordedEmpty() {
+				full = append(full, e)
+			}
+		}
+		if strings.HasPrefix(k, http.MethodGet+" ") && len(full) > 0 && len(full) < len(ok) {
+			ok = full
 		}
 		if len(ok) > 0 {
 			r.exact[k] = ok
 		}
 	}
 	return r
+}
+
+// recordedEmpty reports whether e is a successful response whose body was
+// captured and is zero bytes (as opposed to omitted, or a status that has no
+// body).
+func (e *entry) recordedEmpty() bool {
+	return e.Size == 0 && e.Omitted == "" && e.Status >= 200 && e.Status < 300 &&
+		e.Status != http.StatusNoContent && e.Status != http.StatusResetContent
 }
 
 func pathKey(method string, u *url.URL) string {

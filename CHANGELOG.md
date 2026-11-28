@@ -87,6 +87,21 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   checked; this was the CSP error on `lit-home` and `lit-docs`. The IndexedDB
   stand-in's transactions now have `objectStoreNames`, which Dexie reads.
 
+### Changed
+
+- **The corpus harness no longer replays prefetches as empty scripts, nor
+  scores Markdown the browser never shows.** Chromium records a
+  `<link rel=prefetch>` as a completed response with an empty body; when the
+  page later loaded the same URL, replay could answer it with those zero bytes
+  (`vue-realworld` lost its route chunks and scored 0.113; it now scores 0.812).
+  A GET recorded both empty and with a body is now answered from the body. The
+  scorer also drops unblink's `[image: …]` placeholders and ordered-list numbers
+  from a tool's output before tokenising, since Chromium's `innerText` shows
+  neither; the oracle is untouched. Over the 113 captured pages mean recall
+  rose from 0.923 to 0.939 and no page's score fell (`tagesschau` 0.918 to
+  0.973, `lit-docs` 0.948 to 0.974). Earlier corpus numbers are not comparable
+  with later ones.
+
 ## v0.26.0 — 2026-11-28
 
 ### Security

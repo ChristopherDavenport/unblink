@@ -75,6 +75,12 @@ What the capture does and does not record:
 - **A load cut short after its headers** (the page aborted a prefetch, a
   beacon was torn down) has no body. Replay *fails* such a request and counts
   it (`no body at capture`) instead of answering an empty 200.
+- **A `<link rel=prefetch>`** is recorded as a completed 200 with an empty
+  body: Chromium does not hand the prefetched bytes to the DevTools session.
+  When the page later loads the same URL for real, the archive holds both, and
+  replay answers that GET from the non-empty exchanges only, so the page never
+  gets the prefetch's zero bytes (first, or as the sticky last response). A URL
+  recorded only empty is still answered empty.
 - **Requests still in flight at the snapshot** are recorded as such. Almost all
   are ad iframes that never finish; an in-flight script or data request is
   reported as an oracle warning.
@@ -145,7 +151,12 @@ One row per feature-matrix cell (a page counts in every cell it claims):
   says `unscored`, never `recall=0.000`.
 - **rate** — pass / (pages - d). `d` pages say nothing about the engine.
 - **recall** — mean share of the oracle's main-content 3-token shingles found
-  in the rendered `mode=full` Markdown.
+  in the rendered `mode=full` Markdown. Before tokenising, the output (never
+  the oracle) loses what it adds and `innerText` never shows: link and image
+  targets, bare URLs, unblink's `[image: …]` placeholders with their alt text,
+  and ordered-list numbers at the start of a line (CSS markers in a browser;
+  a number that is the line's own text is escaped by the emitter, `1\.`, and
+  kept). `corpus-compare` scores every tool's text the same way.
 - **static** — the same with `render=false`. `recall - static` is what running
   JavaScript bought; `static > recall` means rendering *lost* content.
 - **article** — the same for the default `mode=article`. A gap to `recall` is

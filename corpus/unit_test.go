@@ -543,3 +543,82 @@ func TestAggregateLinkRatioAndLossFlags(t *testing.T) {
 		}
 	}
 }
+
+// Chromium records a <link rel=prefetch> as a completed exchange with an empty
+// body. When the page then loads the same URL for real, the archive holds both;
+// replay answers from the non-empty one, every time and in either capture
+// order. Elsewhere an empty body is still served.
+func TestReplayPrefersRecordedBodyOverEmptyPrefetch(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "bodies"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := func(s string) (string, int) {
+		sum := sha256.Sum256([]byte(s))
+		name := hex.EncodeToString(sum[:])
+		if err := os.WriteFile(filepath.Join(dir, "bodies", name), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return name, len(s)
+	}
+	emptyName, _ := body("")
+	jsName, jsSize := body("chunk()")
+	e := func(method, u string, status int, name string, size int) *entry {
+		return &entry{Method: method, URL: u, Status: status, Type: "Script", Body: name, Size: size}
+	}
+	a := archive{Version: archiveVersion, ID: "x", URL: "https://a.test/", Entries: []*entry{
+		e("GET", "https://a.test/before.js", 200, emptyName, 0), // the prefetch first
+		e("GET", "https://a.test/before.js", 200, jsName, jsSize),
+		e("GET", "https://a.test/after.js", 200, jsName, jsSize),
+		e("GET", "https://a.test/after.js", 200, emptyName, 0), // the prefetch last
+		e("GET", "https://a.test/empty.js", 200, emptyName, 0), // empty is all there is
+		e("POST", "https://a.test/beacon", 200, emptyName, 0),  // not a GET: capture order
+		e("POST", "https://a.test/beacon", 200, jsName, jsSize),
+	}}
+	raw, _ := json.Marshal(a)
+	if err := os.WriteFile(filepath.Join(dir, "archive.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadArchive(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newReplay(dir, loaded)
+	for _, c := range []struct {
+		method, url string
+		want        []string
+	}{
+		{"GET", "https://a.test/before.js", []string{"chunk()", "chunk()"}},
+		{"GET", "https://a.test/after.js", []string{"chunk()", "chunk()"}},
+		{"GET", "https://a.test/empty.js", []string{""}},
+		{"POST", "https://a.test/beacon", []string{"", "chunk()"}},
+	} {
+		for i, want := range c.want {
+			if _, got, err := get(t, r, c.method, c.url); err != nil || got != want {
+				t.Errorf("%s %s #%d = %q, %v; want %q", c.method, c.url, i, got, err, want)
+			}
+		}
+	}
+}
+
+// stripMarkdown drops what the output adds and innerText never shows: image
+// placeholders (alt text included) and ordered-list numbers. A number that is
+// the line's own text is escaped by the emitter and kept, and so is one that
+// is not at the start of a line.
+func TestStripMarkdownPlaceholdersAndListNumbers(t *testing.T) {
+	for _, c := range []struct{ md, want string }{
+		{"1. Install the package\n2. Run the build", "install the package run the build"},
+		{"- outer\n   10. nested item", "outer nested item"},
+		{"1\\. Introduction", "1 introduction"},
+		{"## 2. Setup", "2 setup"},
+		{"Prices rose 3. Then fell", "prices rose 3 then fell"},
+		{"[image: Company logo — https://x.test/logo.png] after", "after"},
+		{"[image] [image: https://x.test/a.png] [image: alt only] end", "end"},
+		{"[[image: logo — https://x.test/l.png]](https://x.test/) Home", "home"},
+		{"[Image gallery](https://x.test/g) [images: not ours]", "image gallery images not ours"},
+	} {
+		if got := strings.Join(tokenize(stripMarkdown(c.md)), " "); got != c.want {
+			t.Errorf("stripMarkdown(%q) tokens = %q, want %q", c.md, got, c.want)
+		}
+	}
+}

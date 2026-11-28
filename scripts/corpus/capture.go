@@ -309,6 +309,10 @@ func capturePage(ctx context.Context, c *cdp, id, url, dir, chromium string) (*o
 				e.Omitted = "write failed: " + werr.Error()
 				break
 			}
+			// A <link rel=prefetch> ends up here with zero bytes: Chromium does
+			// not hand the prefetched body to DevTools. It is recorded as what
+			// Chromium reported; replay prefers a non-empty exchange of the same
+			// GET (corpus/transport.go, newReplay).
 			e.Body, e.Size = name, len(b)
 		}
 		arc.Entries = append(arc.Entries, e)
