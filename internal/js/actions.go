@@ -18,8 +18,9 @@ type Action struct {
 	// (document.activeElement) for the keyboard events and type.
 	Selector string
 	// Type is "click" (default), "dblclick", "contextmenu", "hover", "focus",
-	// "input", "change", "keydown", "keyup", "keypress", "type", "submit", or any
-	// other event name (dispatched as a plain Event).
+	// "input", "change", "keydown", "keyup", "keypress", "type", "submit",
+	// "scroll" (a scroll step; see scrollStep — an empty Selector scrolls the
+	// viewport), or any other event name (dispatched as a plain Event).
 	Type string
 	// Value is written to the target control before dispatch; for type it is
 	// the text typed one key at a time instead. On a <select> it names an
@@ -41,8 +42,14 @@ type Action struct {
 	Clear      bool
 	PressEnter bool
 
-	Matched bool   // engine-filled output: did Selector resolve during replay?
-	Err     string // engine-filled output: why the action could not run (nothing was dispatched)
+	// Times repeats the action, settling after each repetition the way a batch
+	// settles between actions (<= 1: once). For scroll: so content each step
+	// loads is in place before the next.
+	Times int
+
+	Matched  bool   // engine-filled output: did Selector resolve during replay?
+	Err      string // engine-filled output: why the action could not run (nothing was dispatched)
+	Scrolled int    // engine-filled output: scroll steps that moved (a cancelled wheel blocks one)
 
 	// WaitFor/WaitText, when set, hold the post-dispatch settle open until the
 	// selector resolves and/or the text appears (or the budget elapses), so an agent
@@ -101,6 +108,13 @@ func (b *bridge) runAction(a *Action) {
 		typ = "click"
 	}
 	var n *html.Node
+	if a.Selector == "" && typ == "scroll" {
+		a.Matched = true // the viewport
+		if b.scrollStep(nil) {
+			a.Scrolled++
+		}
+		return
+	}
 	if a.Selector == "" && targetsFocus(typ) {
 		n = b.activeEl
 		if n == nil || !b.isConnected(n) {
@@ -137,6 +151,10 @@ func (b *bridge) runAction(a *Action) {
 		b.setControlValue(n, a.Value)
 	}
 	switch typ {
+	case "scroll":
+		if b.scrollStep(n) {
+			a.Scrolled++
+		}
 	case "click":
 		b.pressGesture(n, 0, 1, a.Modifiers)
 	case "dblclick":

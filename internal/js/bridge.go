@@ -226,6 +226,18 @@ type bridge struct {
 	jsClearTimeout goja.Callable
 	noopVal        goja.Value
 
+	// Scroll state (scroll.go): the viewport's position, each scrolled element's,
+	// and the scroll events waiting for the next frame. rafFn is the prelude's
+	// requestAnimationFrame, which delivers them; ioScrolled re-notifies the
+	// page's intersection observers after an interact scroll step.
+	winScroll        scrollPos
+	elemScroll       map[*html.Node]scrollPos
+	scrollQueue      []scrollTarget
+	scrollFrameArmed bool
+	scrollFlushVal   goja.Value
+	rafFn            goja.Callable
+	ioScrolled       goja.Callable
+
 	// timerAudit, when the prelude registered it, returns {c, t}: clamped
 	// one-shot timers still scheduled (read on the settle-close tick for
 	// timers_pending) and all live wrapped timers (the provable-idle signal).

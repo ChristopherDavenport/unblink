@@ -290,8 +290,7 @@ const preludeAPIJS = `
   window.innerWidth = VP_W; window.innerHeight = VP_H;
   window.outerWidth = VP_W; window.outerHeight = VP_H;
   window.devicePixelRatio = VP_DPPX;
-  window.scrollX = 0; window.scrollY = 0;
-  window.pageXOffset = 0; window.pageYOffset = 0;
+  // scrollX/scrollY/pageXOffset/pageYOffset are the viewport's scroll position (scroll.go).
   window.screen = {
     width: VP_W, height: VP_H, availWidth: VP_W, availHeight: VP_H,
     colorDepth: 24, pixelDepth: 24,

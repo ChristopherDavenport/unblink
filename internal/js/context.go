@@ -113,6 +113,8 @@ type DispatchResult struct {
 	// ActionErr is why the action could not be performed (no focused element, no
 	// option matching the value); nothing was dispatched. Empty on success.
 	ActionErr string
+	// Scrolled counts the scroll steps that moved (Action.Scrolled).
+	Scrolled int
 	// Dialogs are the alert/confirm/prompt calls the page made since the
 	// previous operation (or since it loaded), capped; DialogsDropped counts
 	// the rest.
@@ -334,6 +336,16 @@ func (c *Context) Dispatch(ctx context.Context, action Action) (DispatchResult, 
 	if action.WaitFor != "" || action.WaitText != "" {
 		cond = &WaitCondition{Selector: action.WaitFor, Text: action.WaitText}
 	}
+	if action.Times > 1 {
+		// Repetitions settle in between, which is what a batch does.
+		br, err := c.DispatchBatch(ctx, acts, cond, action.WaitTimeout)
+		res := DispatchResult{WaitMet: br.WaitMet, Errors: br.Errors, Dialogs: br.Dialogs, DialogsDropped: br.DialogsDropped}
+		if len(br.Steps) > 0 {
+			st := br.Steps[0]
+			res.Matched, res.ActionErr, res.Scrolled = st.Matched, st.Err, st.Scrolled
+		}
+		return res, err
+	}
 	var st settleStats
 	var before int
 	// matched is written on the loop and read here: when run returns early (the
@@ -341,6 +353,7 @@ func (c *Context) Dispatch(ctx context.Context, action Action) (DispatchResult, 
 	// runActions, so the result is handed over atomically rather than read out of
 	// the action it is still writing.
 	var matched atomic.Bool
+	var scrolled atomic.Int32
 	var actionErr atomic.Pointer[string]
 	err := c.runBudget(ctx, c.budget(action.WaitTimeout), true, cond, &st, func(*goja.Runtime) {
 		// Each dispatch is one agent action; give it a fresh download budget so a
@@ -351,10 +364,11 @@ func (c *Context) Dispatch(ctx context.Context, action Action) (DispatchResult, 
 		c.bridge.dialogPolicy = action.Dialogs
 		c.bridge.runActions(acts)
 		matched.Store(acts[0].Matched)
+		scrolled.Store(int32(acts[0].Scrolled))
 		e := acts[0].Err
 		actionErr.Store(&e)
 	})
-	res := DispatchResult{Matched: matched.Load(), WaitMet: st.met}
+	res := DispatchResult{Matched: matched.Load(), WaitMet: st.met, Scrolled: int(scrolled.Load())}
 	if e := actionErr.Load(); e != nil {
 		res.ActionErr = *e
 	}

@@ -310,7 +310,8 @@ func (s *Server) registerTools() {
 			"input, change, keydown, submit. Pass value to set a form control first; event=type types it " +
 			"key by key like a user (per-key input for autocompletes); keys sends a key sequence or chords " +
 			"(Control+a); modifiers holds Shift/Control/Alt/Meta. Pass actions to fill and submit a " +
-			"form in one call (each action settles before the next). Pass wait_for/wait_text when the " +
+			"form in one call (each action settles before the next). event=scroll (times up to 20) scrolls " +
+			"the page or a container a viewport at a time so infinite-scroll lists load more. Pass wait_for/wait_text when the " +
 			"action's result arrives later (a debounced search, a polled status); wait_met says whether " +
 			"it did. alert/confirm/prompt never block: confirm is answered OK unless dialog=dismiss, and " +
 			"dialogs lists what the page asked. diff lists the controls, links, fields and headings the " +

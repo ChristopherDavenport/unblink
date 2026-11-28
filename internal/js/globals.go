@@ -181,9 +181,7 @@ func (b *bridge) installGlobals(win *goja.Object) {
 	_ = win.Set("dispatchEvent", func(call goja.FunctionCall) goja.Value {
 		return vm.ToValue(b.dispatchUserEvent(call.Argument(0), win, b.dispatchOnWindow))
 	})
-	_ = win.Set("scrollTo", noop)
-	_ = win.Set("scroll", noop)
-	_ = win.Set("scrollBy", noop)
+	b.installWindowScroll(win)
 	// getComputedStyle is installed by the prelude (empty-string CSSStyleDeclaration).
 }
 
@@ -775,13 +773,37 @@ const preludeJS = `
   // IntersectionObserver/ResizeObserver have no layout, so they report a single
   // synthetic "visible / zero-size" entry on a microtask. This makes lazy-loaded,
   // infinite-scroll, and visibility-gated content render instead of staying blank.
+  //
+  // An interact scroll step (scroll.go) then tells every observer still
+  // watching something that its targets left view and came back: the two
+  // crossings an infinite list's sentinel makes as the user scrolls past the
+  // content the last load appended. They are separate tasks, so a framework
+  // that batches state updates within a task renders the "out" before the "in"
+  // arrives; queued tasks hold the settle (ADR 0004), so both land in the step.
+  var ioWatching = new Map(); // observer → re-notify, while it observes anything
+  var ioQueue = window.__unblinkQueueTask || function (fn) { return setTimeout(fn, 0); };
+  function ioEntry(t, on) {
+    return { isIntersecting: on, intersectionRatio: on ? 1 : 0, target: t, boundingClientRect: zeroRect(), intersectionRect: zeroRect(), rootBounds: zeroRect(), time: 0 };
+  }
   window.IntersectionObserver = function (cb) {
-    var self = this; this._t = [];
-    this.observe = function (t) { self._t.push(t); queueMicrotask(function () {
-      cb([{ isIntersecting: true, intersectionRatio: 1, target: t, boundingClientRect: zeroRect(), intersectionRect: zeroRect(), rootBounds: zeroRect(), time: 0 }], self);
-    }); };
-    this.unobserve = function () {}; this.disconnect = function () {}; this.takeRecords = function () { return []; };
+    var self = this, targets = this._t = [];
+    function notify(on) {
+      var live = targets.filter(function (t) { return t.isConnected !== false; });
+      if (live.length) cb(live.map(function (t) { return ioEntry(t, on); }), self);
+    }
+    function rescroll() { ioQueue(function () { notify(false); ioQueue(function () { notify(true); }); }); }
+    function forget() { if (!targets.length) ioWatching.delete(self); }
+    this.observe = function (t) {
+      if (targets.indexOf(t) >= 0) return;
+      targets.push(t);
+      ioWatching.set(self, rescroll);
+      queueMicrotask(function () { if (targets.indexOf(t) >= 0) cb([ioEntry(t, true)], self); });
+    };
+    this.unobserve = function (t) { var i = targets.indexOf(t); if (i >= 0) targets.splice(i, 1); forget(); };
+    this.disconnect = function () { targets.length = 0; forget(); };
+    this.takeRecords = function () { return []; };
   };
+  window.__unblinkIOScrolled = function () { ioWatching.forEach(function (fn) { fn(); }); }; // taken by the engine
   window.ResizeObserver = function (cb) {
     var self = this;
     this.observe = function (t) { queueMicrotask(function () {

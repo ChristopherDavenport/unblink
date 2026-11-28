@@ -152,10 +152,13 @@ func TestNamedNodeMapIsLive(t *testing.T) {
 	}
 }
 
+// The scroll methods move the element's own position (there is no layout to
+// clamp it to): scrollTo sets it, an options dictionary only the axes it names,
+// scrollBy adds.
 func TestElementScrollMethodsExist(t *testing.T) {
 	wantJS(t, `<div id="x"></div>`, `var e = document.getElementById('x');
-		e.scrollTo(0, 10); e.scrollTo({ top: 5 }); e.scroll(0, 0); e.scrollBy(1, 1); e.scrollIntoView();
-		return e.scrollTop;`, "0")
+		e.scrollTo(0, 10); e.scrollTo({ top: 5 }); var a = e.scrollTop; e.scroll(0, 0); e.scrollBy(1, 1); e.scrollIntoView();
+		return a + ',' + e.scrollLeft + ',' + e.scrollTop;`, "5,1,1")
 }
 
 // textContent by node kind: character data reads and writes its own data.

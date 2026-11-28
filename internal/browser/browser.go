@@ -1906,6 +1906,9 @@ type InteractResult struct {
 	Event    string        `json:"event"`
 	Matched  bool          `json:"matched"` // the selector resolved to a node during dispatch
 	Changed  bool          `json:"changed"` // the live DOM differs from before the action
+	// Scrolled counts the event=scroll steps that moved the page, over the
+	// whole call; a wheel listener that cancels the wheel blocks a step.
+	Scrolled int `json:"scrolled,omitempty"`
 	// Diff is what the action changed among the page's controls, links, fields
 	// and headings, and in its text; absent when nothing it lists changed.
 	Diff     *InteractDiff  `json:"diff,omitempty"`
@@ -1949,6 +1952,7 @@ type ActionOutcome struct {
 	Matched   bool   `json:"matched"`
 	Error     string `json:"error,omitempty"`     // why the action did not run (nothing was dispatched)
 	Navigated bool   `json:"navigated,omitempty"` // it requested a navigation; see pending_navigation
+	Scrolled  int    `json:"scrolled,omitempty"`  // event=scroll steps that moved
 }
 
 // InteractRequest is one interact call: a single action given by its fields,
@@ -1967,6 +1971,7 @@ type InteractRequest struct {
 	Modifiers   []string
 	Clear       bool
 	PressEnter  bool
+	Times       int
 	Actions     []InteractAction
 	WaitFor     string
 	WaitText    string
@@ -1986,7 +1991,9 @@ type InteractRequest struct {
 // it is the text typed key by key; on a <select> it names an option by value,
 // else by text); Values names several options of a <select multiple>. Key is the
 // key for keydown/keyup/keypress; Keys is a sequence of key presses for keydown;
-// Modifiers are held for the action. Clear and PressEnter apply to type. See
+// Modifiers are held for the action. Clear and PressEnter apply to type. Event
+// "scroll" scrolls Selector's element, or the page when Selector is empty, one
+// viewport height Times times (default once), settling after each. See
 // validateAction for the limits.
 type InteractAction struct {
 	Selector   string
@@ -1998,13 +2005,14 @@ type InteractAction struct {
 	Modifiers  []string
 	Clear      bool
 	PressEnter bool
+	Times      int
 }
 
 // single is the request's own action fields as one action.
 func (r InteractRequest) single() InteractAction {
 	return InteractAction{
 		Selector: r.Selector, Event: r.Event, Value: r.Value, Values: r.Values, Key: r.Key,
-		Keys: r.Keys, Modifiers: r.Modifiers, Clear: r.Clear, PressEnter: r.PressEnter,
+		Keys: r.Keys, Modifiers: r.Modifiers, Clear: r.Clear, PressEnter: r.PressEnter, Times: r.Times,
 	}
 }
 
@@ -2073,6 +2081,7 @@ func (b *Browser) Interact(ctx context.Context, req InteractRequest) (*InteractR
 			return nil, errf(ErrBadInput, "%s", res.ActionErr)
 		}
 		out.Selector, out.Event, out.Matched, out.JSErrors = req.Selector, act.Type, res.Matched, capErrors(res.Errors)
+		out.Scrolled = res.Scrolled
 		out.Dialogs, out.DialogsTruncated = pageDialogs(res.Dialogs), res.DialogsDropped
 		waitMet = res.WaitMet
 	} else {
@@ -2090,7 +2099,8 @@ func (b *Browser) Interact(ctx context.Context, req InteractRequest) (*InteractR
 		}
 		out.Matched = len(res.Steps) == len(acts)
 		for i, st := range res.Steps {
-			o := ActionOutcome{Index: i, Matched: st.Matched, Error: st.Err, Navigated: st.Navigated}
+			o := ActionOutcome{Index: i, Matched: st.Matched, Error: st.Err, Navigated: st.Navigated, Scrolled: st.Scrolled}
+			out.Scrolled += st.Scrolled
 			if !st.Matched && o.Error == "" {
 				o.Error = "the selector matched no element"
 			}

@@ -251,4 +251,13 @@ func (b *bridge) takePreludeHelpers() {
 		b.namedScopeFn = fn
 	}
 	_ = g.Delete("__unblinkNamedScope")
+	// The prelude's own requestAnimationFrame, held before page code can replace
+	// the global: scroll events are delivered on it (scroll.go).
+	if fn, ok := goja.AssertFunction(g.Get("requestAnimationFrame")); ok {
+		b.rafFn = fn
+	}
+	if fn, ok := goja.AssertFunction(g.Get("__unblinkIOScrolled")); ok {
+		b.ioScrolled = fn
+	}
+	_ = g.Delete("__unblinkIOScrolled")
 }

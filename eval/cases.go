@@ -286,6 +286,37 @@ document.getElementById('email').addEventListener('input', function once() {
 	}
 }
 
+// infiniteFeedHost serves a list whose next story loads (from /story?n=N) when
+// the sentinel after it intersects the viewport.
+func infiniteFeedHost() Host {
+	return func() (http.Handler, error) {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/":
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = io.WriteString(w, `<!doctype html><html><body>
+<h1>Stories</h1><main id="feed"></main><div id="more">Loading…</div>
+<script>
+var feed = document.getElementById('feed'), n = 0;
+new IntersectionObserver(function (entries) {
+  if (!entries[0].isIntersecting) return;
+  n++;
+  fetch('/story?n=' + n).then(function (r) { return r.text(); }).then(function (t) {
+    var p = document.createElement('p'); p.textContent = t; feed.appendChild(p);
+  });
+}).observe(document.getElementById('more'));
+</script></body></html>`)
+			case "/story":
+				n := r.URL.Query().Get("n")
+				after := map[string]string{"1": "on load", "2": "after the first scroll", "3": "after the second scroll"}[n]
+				_, _ = io.WriteString(w, "feed-sentinel: story "+n+" arrived "+after+".")
+			default:
+				http.NotFound(w, r)
+			}
+		}), nil
+	}
+}
+
 // autocompleteHost serves a classic keyup-driven autocomplete: suggestions are
 // rendered from the field's value on each keyup, so only real per-key input
 // (interact event=type) reaches them — a one-shot value write fires no keyup.
@@ -1318,6 +1349,27 @@ func cases() []Case {
 			Scorers: []Scorer{
 				InteractChanged(2, true),
 				Recall(3, "signup-sentinel: created Ana on the team plan, confirmation sent to ana@example.com"),
+			},
+			Floor:    0.9,
+			MustPass: true,
+		},
+		{
+			// An infinite list that loads its next page when an IntersectionObserver
+			// sentinel comes into view: event=scroll with times steps through it,
+			// each step settling so the page it loads is in before the next.
+			Name:    "interact-scroll-infinite-feed",
+			Host:    infiniteFeedHost(),
+			Browser: []browser.Option{browser.WithJS(2 * time.Second), browser.WithJSAllowPrivate(true)},
+			Steps: []Step{
+				{Tool: "session", Args: map[string]any{"action": "new", "session": "feed"}},
+				{Tool: "browse", Path: "/", Args: map[string]any{"session": "feed"}},
+				{Tool: "interact", Args: map[string]any{"session": "feed", "event": "scroll", "times": 2}},
+				{Tool: "read", Args: map[string]any{"session": "feed", "use_current": true, "mode": "full"}},
+			},
+			Scorers: []Scorer{
+				InteractChanged(2, true),
+				Recall(3, "feed-sentinel: story 3 arrived after the second scroll"),
+				NotRecall(3, "feed-sentinel: story 4"),
 			},
 			Floor:    0.9,
 			MustPass: true,

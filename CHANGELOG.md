@@ -123,6 +123,23 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   rest; a batch's diff spans the whole batch, and `diff` is absent when nothing
   it lists changed. Fields are matched by type, name and label rather than
   their id, which hashes the value being typed.
+- **`interact` scrolls, so infinite-scroll lists load more.** Scrolling did
+  nothing: `window.scrollTo` and `el.scrollTop =` were no-ops, every scroll
+  position stayed 0 and no scroll event ever fired, so a feed that loads its
+  next page on scroll showed only the first. `event=scroll` scrolls the page,
+  or the `selector`'s element, down one viewport height (720px): a wheel event
+  first (a non-passive wheel listener that cancels it stops the step; window
+  and body listeners are passive by default), then `scroll` and `scrollend`,
+  then the page's IntersectionObservers see their targets leave and come back
+  into view, which is how a sentinel-driven list asks for more. `times` (1–20)
+  repeats the step with a settle after each, so each page loads before the
+  next scroll, and `scrolled` counts the steps that moved. Scripts' own
+  scrolls now move a position they can read back (`scrollY`, `pageYOffset`,
+  `scrollTop`) and fire one `scroll` event in the next animation frame, which,
+  like a `requestAnimationFrame` loop, cannot hold the settle open. There is
+  still no layout: element sizes are zero and positions are not clamped to a
+  scroll range, so a page that decides what to load from real element
+  geometry will not respond.
 
 ### Changed
 
