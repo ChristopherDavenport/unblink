@@ -349,11 +349,10 @@ const preludeJS = `
   // (The Go-side keepalive captured the natives before this prelude runs.)
   (function () {
     var nativeSet = window.setTimeout, nativeClear = window.clearTimeout;
-    var nativeSetI = window.setInterval, nativeClearI = window.clearInterval;
-    var seq = 1, live = {}, fires = {};
-    // The clamp reads the clock through the Date.now captured here, before
-    // page code can patch Date. The engine expresses its deadlines on that same
-    // clock, so a pinned page clock (Env.ClockStart) shifts both alike.
+    var hasInterval = typeof window.setInterval === 'function';
+    // Null-prototype tables: a page id is looked up as a key, and
+    // clearTimeout('constructor') must find nothing.
+    var seq = 1, live = Object.create(null), fires = Object.create(null);
     var realNow = Date.now;
     // A one-shot timer whose delay would fire it after the render budget never
     // runs before the snapshot, so content behind it (deferred hydration, splash
@@ -381,7 +380,7 @@ const preludeJS = `
     // content lands before the snapshot, and once the page is otherwise quiet
     // it runs them early in due order (fastForward) instead of waiting out the
     // clamped delay. Cleared when the timer runs or is cleared.
-    var clamped = {};
+    var clamped = Object.create(null);
     // A pull-in is for content behind a timer, not for a loop or a far-off
     // event. A timer that re-arms itself with a long delay (a version poll, a
     // keep-alive, an idle animation, a retry backoff) would otherwise be pulled
@@ -418,9 +417,82 @@ const preludeJS = `
       if (!reportUncaught) { cb.apply(undefined, args); return; }
       try { cb.apply(undefined, args); } catch (e) { reportUncaught(e); }
     }
+    // Callbacks run in the order the HTML spec requires: by due time, and in
+    // scheduling order among timers due at the same time. goja's loop arms a
+    // separate native timer for each and they race to its job channel, so
+    // three setTimeout(fn, 0) could run c, a, b — and XenForo's ready queue,
+    // one setTimeout(fn, 0) per callback, booted with its config missing. So
+    // every pending callback is an entry in one queue ordered by (due, id),
+    // and a native timer firing only means "the queue's head is due": it runs
+    // the head, not necessarily its own callback. Each pending entry owns one
+    // native (live[id]); when a native runs another entry, its owner takes
+    // over that entry's native, which is due no later than its own. One
+    // callback per native keeps a microtask checkpoint between any two.
+    var queue = [], qn = 0, dead = 0; // binary min-heap; cleared entries stay in it marked dead
+    var entries = Object.create(null); // id -> pending entry
+    function before(a, b) { return a.due < b.due || (a.due === b.due && a.id < b.id); }
+    function siftUp(i) {
+      var e = queue[i];
+      while (i > 0) {
+        var p = (i - 1) >> 1;
+        if (!before(e, queue[p])) break;
+        queue[i] = queue[p]; i = p;
+      }
+      queue[i] = e;
+    }
+    function siftDown(i) {
+      var e = queue[i];
+      for (;;) {
+        var c = 2 * i + 1;
+        if (c >= qn) break;
+        if (c + 1 < qn && before(queue[c + 1], queue[c])) c++;
+        if (!before(queue[c], e)) break;
+        queue[i] = queue[c]; i = c;
+      }
+      queue[i] = e;
+    }
+    function popHead() {
+      qn--;
+      if (qn > 0) { queue[0] = queue[qn]; queue[qn] = undefined; siftDown(0); } else queue[0] = undefined;
+    }
+    // A page that keeps re-arming a long timer (a debounce) leaves dead
+    // entries far from the head; rebuild once they outnumber the live ones.
+    function kill(e) {
+      e.dead = true; delete entries[e.id];
+      if (++dead > 64 && dead * 2 > qn) {
+        var old = queue, n = qn; queue = []; qn = 0; dead = 0;
+        for (var i = 0; i < n; i++) if (!old[i].dead) { queue[qn] = old[i]; siftUp(qn++); }
+      }
+    }
+    function arm(id, ms, fire) {
+      var e = { id: id, due: realNow() + ms, run: fire, dead: false };
+      entries[id] = e; queue[qn] = e; siftUp(qn++);
+      var t = { owner: id, h: undefined };
+      t.h = nativeSet(function () { dispatch(t); }, ms);
+      live[id] = t;
+    }
+    function dispatch(t) {
+      var o = t.owner;
+      if (live[o] !== t || entries[o] === undefined) return;
+      while (qn > 0 && queue[0].dead) { popHead(); dead--; }
+      // The owner is pending and due, so the head is due too.
+      var e = queue[0];
+      if (e.id !== o) { var n = live[e.id]; n.owner = o; live[o] = n; }
+      delete live[e.id]; delete entries[e.id];
+      popHead();
+      e.run();
+    }
+    function clear(id) {
+      var t = live[id];
+      if (t === undefined) return;
+      delete live[id]; delete clamped[id]; delete fires[id]; delete tasks[id];
+      var e = entries[id];
+      if (e !== undefined) kill(e);
+      nativeClear(t.h);
+    }
     window.setTimeout = function (fn, ms) {
       var args = Array.prototype.slice.call(arguments, 2), cb = toFn(fn), id = seq++;
-      ms = +ms || 0;
+      ms = +ms > 0 ? +ms : 0;
       var depth = 0;
       if (deadline > 0) {
         var now = realNow(), remaining = deadline - now;
@@ -431,13 +503,13 @@ const preludeJS = `
         }
       }
       var fire = function () {
-        delete live[id]; delete clamped[id]; delete fires[id];
+        delete clamped[id]; delete fires[id];
         if (!depth) { run(cb, args); return; }
         var outer = pullDepth; pullDepth = depth;
         try { run(cb, args); } finally { pullDepth = outer; }
       };
       if (depth) fires[id] = fire;
-      live[id] = nativeSet(fire, ms);
+      arm(id, ms, fire);
       return id;
     };
     // fastForward runs the clamped timer that was due first, now. The settle
@@ -449,14 +521,16 @@ const preludeJS = `
       var best, due = Infinity, k;
       for (k in clamped) { if (clamped[k] < due) { due = clamped[k]; best = k; } }
       if (best === undefined) return false;
-      var h = live[best], fire = fires[best];
-      if (h !== undefined) nativeClear(h);
-      if (fire) fire(); else { delete live[best]; delete clamped[best]; }
+      var t = live[best], e = entries[best], fire = fires[best];
+      delete live[best];
+      if (e !== undefined) kill(e);
+      if (t !== undefined) nativeClear(t.h);
+      if (fire) fire(); else delete clamped[best];
       return true;
     }
-    window.clearTimeout = function (id) {
-      var h = live[id]; if (h !== undefined) { delete live[id]; delete clamped[id]; delete fires[id]; delete tasks[id]; nativeClear(h); }
-    };
+    // One id space, as in a browser: clearTimeout cancels an interval or an
+    // immediate too.
+    window.clearTimeout = clear;
     // A queued task: a callback with no delay semantics at all, queued to run
     // as soon as the current one returns. setImmediate, MessageChannel and
     // window.postMessage are how schedulers yield and continue (React's work
@@ -465,24 +539,29 @@ const preludeJS = `
     // DOM mutation or request marks it. The settle poll holds its quiet window
     // while any is pending, up to a bound (ADR 0004, amended). A timer with a
     // delay, even zero, is not one: setTimeout(fn, 0) and requestAnimationFrame
-    // loops are how pages idle and animate.
-    var tasks = {};
+    // loops are how pages idle and animate. A task is due at once and queues
+    // behind everything already due, timers included.
+    var tasks = Object.create(null);
     function queueTask(cb, args) {
       var id = seq++;
       tasks[id] = true;
-      live[id] = nativeSet(function () { delete live[id]; delete tasks[id]; run(cb, args || []); }, 0);
+      arm(id, 0, function () { delete tasks[id]; run(cb, args || []); });
       return id;
     }
     window.__unblinkQueueTask = function (fn) { return queueTask(fn); }; // consumed by the API prelude
-    if (nativeSetI) {
+    if (hasInterval) {
+      // An interval is a one-shot entry that re-arms itself, so its ticks
+      // take their place in the same queue. It re-arms before the callback
+      // runs: a callback the watchdog interrupts does not get to stop the
+      // interval, which is what lets three strikes end a runaway page.
       window.setInterval = function (fn, ms) {
         var args = Array.prototype.slice.call(arguments, 2), cb = toFn(fn), id = seq++;
-        live[id] = nativeSetI(function () { run(cb, args); }, ms);
+        ms = +ms >= 1 ? +ms : 1; // goja's native interval had the same floor
+        var tick = function () { arm(id, ms, tick); run(cb, args); };
+        arm(id, ms, tick);
         return id;
       };
-      window.clearInterval = function (id) {
-        var h = live[id]; if (h !== undefined) { delete live[id]; nativeClearI(h); }
-      };
+      window.clearInterval = clear;
     }
     // goja's event loop exposes a native setImmediate (a 0-delay macrotask
     // here). Route it through the wrapped setTimeout so immediates land in the

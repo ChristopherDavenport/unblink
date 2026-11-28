@@ -1656,13 +1656,11 @@ const preludeAPIJS = `
     var a = this.__l.slice();
     for (var i = 0; i < a.length; i++) { try { a[i].call(this, ev); } catch (e) {} }
   };
-  // One async flush drains the queue in order — per-message timers are not
-  // ordering-safe (goja's same-deadline timers may fire out of scheduling
-  // order), a single FIFO drain is. It delivers only the messages that were
-  // queued when the task began: a message posted from inside a handler belongs
-  // to a later task. Draining those too turned a scheduler's "post a message to
-  // myself to yield" into one unbroken synchronous run, and an endless
-  // ping-pong into a loop only the render watchdog could stop.
+  // One async flush drains the queue in order. It delivers only the messages
+  // that were queued when the task began: a message posted from inside a
+  // handler belongs to a later task. Draining those too turned a scheduler's
+  // "post a message to myself to yield" into one unbroken synchronous run, and
+  // an endless ping-pong into a loop only the render watchdog could stop.
   MessagePort.prototype.__flush = function () {
     var self = this;
     if (!self.__started || self.__flushing) return;

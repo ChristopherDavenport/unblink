@@ -3,6 +3,23 @@
 All notable changes are recorded here. Earlier history lives in the phase log of
 [docs/architecture.md](docs/architecture.md).
 
+## Unreleased
+
+### Fixed
+
+- **Timers due at the same time now run in the order they were scheduled.**
+  goja's event loop arms a separate native timer for each `setTimeout` and they
+  race, so three `setTimeout(fn, 0)` could run c, a, b — and from one render to
+  the next in a different order. XenForo queues each `XF.ready` callback that way
+  and booted with its config missing (the `freebsd-forums` corpus page scored
+  between 0.559 and 0.926 depending on the race). The timer wrapper now keeps
+  every pending timeout, interval tick and queued task (`setImmediate`,
+  `postMessage`, `MessageChannel`) in one queue ordered by due time, then
+  scheduling order, and each native timer runs the head of that queue. One
+  callback still runs per task, so microtasks drain between any two. Intervals
+  are now re-armed one tick at a time in the same queue. `clearTimeout` and
+  `clearInterval` share one id space, as in browsers.
+
 ## v0.26.0 — 2026-11-28
 
 ### Security
