@@ -129,6 +129,9 @@ func (s *Server) handleRead(ctx context.Context, _ *mcp.CallToolRequest, args re
 		text += fmt.Sprintf("\n\n---\n_mode=article returned the page's article, which holds about %d%% of its main content; the rest (other sections, an index, shorter items beside it) was left out. Call read with mode=full for all of it._\n",
 			int(r.ArticleCoverage*100+0.5))
 	}
+	if r.CollapsedSections > 0 {
+		text += fmt.Sprintf("\n\n---\n_%d collapsed section(s) are marked ▸: the page has them closed, so their content is likely missing from this read. To open one, find its control with controls (text= the label) and click it with interact in a session, then read use_current=true._\n", r.CollapsedSections)
+	}
 	if r.RenderDiscarded {
 		text += "\n\n---\n_The page's JavaScript ran but left almost none of the server-rendered content (a crashed hydration, or an error/consent shell), so its result was discarded: this is the page as the server sent it, as with render=false. Content only JavaScript adds is absent._\n"
 	}

@@ -54,6 +54,7 @@ type memoVal struct {
 	articleFallback bool
 	fallbackReason  string
 	coverage        float64
+	collapsed       int
 }
 
 // lookup is nil-safe: a nil memo (session page, waited render, authed one-shot)

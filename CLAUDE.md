@@ -310,7 +310,10 @@ not `doFetch`).
   tables are Markdown tables unless `role="presentation"` or multi-line cells;
   a collapsed `<details>` is kept with its summary marked `▸ ` (unlike `hidden`,
   `aria-hidden`, inline `display:none` and a closed `<dialog>`, which are
-  dropped); an inline SVG emits its `<text>` labels joined with ` · `. A
+  dropped); an ARIA disclosure control (`<button>`/`role=button` with
+  `aria-expanded`) is kept as a label in every mode, marked `▸ ` when collapsed,
+  while its hidden panel is still dropped (`dom/disclosure.go`; `read` reports
+  `collapsed_sections`); an inline SVG emits its `<text>` labels joined with ` · `. A
   paginated `read` reports `total_tokens`, and an article extraction holding
   under 85% of the content region reports `article_coverage`.
 - **stdout is reserved for MCP JSON-RPC.** All logging goes to stderr via `slog`

@@ -363,6 +363,10 @@ type Article struct {
 	// least the partial-article rule's minimum left out. 0 means "nothing to
 	// report": a full or main reduction, or an extraction that holds the page.
 	Coverage float64
+	// Collapsed counts the collapsed disclosure controls (aria-expanded="false")
+	// in the reduced content: sections it shows only the "▸ " label of, whose
+	// panel the page has closed (dom.MarkDisclosures).
+	Collapsed int
 }
 
 // Why an article reduction fell back to a wider one (Article.Fallback).

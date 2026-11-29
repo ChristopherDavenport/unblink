@@ -39,10 +39,18 @@ func Article(p *page.Page, stripHidden bool) error {
 	// p.Doc itself. readability clones its input internally, so p.Doc stays
 	// canonical either way. Clone only when the page actually has hidden nodes —
 	// the common page carries none and skips the copy entirely.
+	//
+	// Disclosure controls are labelled on the same clone, before readability:
+	// it drops every <button> from an article, accordion headers included (see
+	// dom.MarkDisclosures).
 	src := p.Doc
-	if stripHidden && dom.HasHidden(p.Doc) {
+	hidden := stripHidden && dom.HasHidden(p.Doc)
+	if hidden || dom.HasDisclosures(p.Doc) {
 		src = dom.CloneTree(p.Doc)
-		dom.StripHidden(src)
+		if hidden {
+			dom.StripHidden(src)
+		}
+		dom.MarkDisclosures(src)
 	}
 
 	art, err := readability.FromDocument(src, p.FinalURL)
@@ -87,6 +95,7 @@ func Article(p *page.Page, stripHidden bool) error {
 		TextLength:  len(cleanHTML),
 		Source:      "readability",
 		Coverage:    coverage,
+		Collapsed:   dom.CountCollapsedDisclosures(art.Node),
 	}
 	if p.Meta.Title == "" {
 		p.Meta.Title = art.Title()
@@ -209,6 +218,7 @@ func mainRegion(p *page.Page, main *html.Node, stripHidden bool) error {
 	dom.StripDuplicateBlocks(clone)
 	dom.StripTemplates(clone)
 	dom.FlattenSVGText(clone)
+	dom.MarkDisclosures(clone)
 	dom.MarkCollapsedDetails(clone)
 	dom.SeparateInlineSiblings(clone)
 
@@ -222,6 +232,7 @@ func mainRegion(p *page.Page, main *html.Node, stripHidden bool) error {
 		ContentNode: clone,
 		TextLength:  len(cleanHTML),
 		Source:      "main",
+		Collapsed:   dom.CountCollapsedDisclosures(clone),
 	}
 	return nil
 }
@@ -244,6 +255,7 @@ func Full(p *page.Page, stripHidden bool) error {
 	dom.StripDuplicateBlocks(clone)
 	dom.StripTemplates(clone)
 	dom.FlattenSVGText(clone)
+	dom.MarkDisclosures(clone)
 	dom.MarkCollapsedDetails(clone)
 	dom.SeparateInlineSiblings(clone)
 
@@ -257,6 +269,7 @@ func Full(p *page.Page, stripHidden bool) error {
 		ContentNode: clone,
 		TextLength:  len(cleanHTML),
 		Source:      "full",
+		Collapsed:   dom.CountCollapsedDisclosures(clone),
 	}
 	return nil
 }
