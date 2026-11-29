@@ -486,6 +486,53 @@ const preludeAPIJS = `
   window.File.prototype = Object.create(window.Blob.prototype);
   window.File.prototype.constructor = window.File;
 
+  // FileList: the interface a file input's files property returns. Page code
+  // cannot construct one (Illegal constructor, as in a browser); the engine
+  // makes them. There is no file picker here, so a file input's list is empty:
+  // the interface exists so files instanceof FileList, files.length and Lit's
+  // {type: FileList} property declarations work, not to claim uploads.
+  var fileListBuilding = false;
+  window.FileList = function FileList() {
+    if (!fileListBuilding) throw new TypeError('Illegal constructor');
+  };
+  window.FileList.prototype.item = function (i) {
+    i = Number(i) >>> 0;
+    return i < this.length ? this[i] : null;
+  };
+  window.FileList.prototype[Symbol.iterator] = function () {
+    var list = this, i = 0;
+    return { next: function () { return i < list.length ? { value: list[i++], done: false } : { value: undefined, done: true }; },
+             [Symbol.iterator]: function () { return this; } };
+  };
+  Object.defineProperty(window.FileList.prototype, Symbol.toStringTag, { value: 'FileList', configurable: true });
+  var makeFileList = function (files) {
+    fileListBuilding = true;
+    var list;
+    try { list = new window.FileList(); } finally { fileListBuilding = false; }
+    for (var i = 0; i < files.length; i++) Object.defineProperty(list, i, { value: files[i], enumerable: true });
+    Object.defineProperty(list, 'length', { value: files.length });
+    return list;
+  };
+  // input.files: a FileList for type=file (the same object on every read, as in
+  // a browser), null for any other type. Setting it to a FileList replaces the
+  // list; anything else is ignored.
+  if (window.HTMLInputElement && !('files' in window.HTMLInputElement.prototype) && typeof WeakMap === 'function') {
+    var inputFiles = new WeakMap();
+    var isFileInput = function (el) { return String(el.getAttribute('type') || '').toLowerCase() === 'file'; };
+    Object.defineProperty(window.HTMLInputElement.prototype, 'files', {
+      get: function () {
+        if (!isFileInput(this)) return null;
+        var l = inputFiles.get(this);
+        if (!l) { l = makeFileList([]); inputFiles.set(this, l); }
+        return l;
+      },
+      set: function (v) {
+        if (isFileInput(this) && v instanceof window.FileList) inputFiles.set(this, v);
+      },
+      enumerable: true, configurable: true
+    });
+  }
+
   window.FormData = function (form) {
     this.__e = []; // ordered [name, string|File] pairs
     if (form && form.tagName === 'FORM' && form.elements) {

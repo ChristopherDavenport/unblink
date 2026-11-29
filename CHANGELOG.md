@@ -36,6 +36,14 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   words directly followed by a panel of 200 or more bytes of text is a header
   too: with `render=false`, 27 of § 1026.2's 30 commentary blocks are now
   headed, and discourse-meta's article recall rose 0.369 → 0.594.
+- **`FileList` was missing, so a bundle declaring a Lit `{type: FileList}`
+  property stopped at that line.** consumerfinance.gov's shared `common.js`
+  threw `ReferenceError: FileList is not defined` while defining a file-upload
+  component, and nothing after it in the module ran. `FileList` is now an
+  interface page code cannot construct (`TypeError: Illegal constructor`, as in
+  a browser), with `length`, `item()`, indexed access and iteration. A file
+  input's `files` returns one, the same object on every read, and `null` on any
+  other input type. The list is always empty: the engine has no file picker.
 - **A `go install` build told MCP clients it had no version.** The server's
   `serverInfo.version` came from the release-only `-ldflags` override, so a
   binary built with `go install …@vX.Y.Z` reported an empty version while
