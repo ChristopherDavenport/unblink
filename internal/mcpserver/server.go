@@ -5,6 +5,8 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"runtime/debug"
 	"strings"
@@ -218,15 +220,42 @@ var (
 	localAnn = &mcp.ToolAnnotations{DestructiveHint: &annFalse, OpenWorldHint: &annFalse}
 )
 
+// ResultMetaKey is the `_meta` key under which every tool result carries its
+// typed value (the JSON the handler's Out type marshals to), for programmatic
+// clients. It is namespaced as the MCP spec asks of a server's own `_meta` keys.
+const ResultMetaKey = "io.github.christopherdavenport.unblink/result"
+
 // addTool registers t under name with handler h, but only when name is in the
 // resolved enabled set — the single choke point for tool gating. It stamps
 // t.Name, so the literals below omit it.
+//
+// A tool's text content is the one channel a model reads, so it is complete
+// (page content, notes, metadata) and fenced as untrusted. The typed Out value is
+// not sent as structuredContent: a client that has structuredContent shows the
+// model that instead of the text (Claude Code does), which hid read's Markdown
+// and every untrusted-content fence. Out travels in the result's `_meta` under
+// ResultMetaKey, which hosts do not show the model, and no output schema is
+// declared.
 func addTool[In, Out any](s *Server, name string, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
 	if !s.enabled[name] {
 		return
 	}
 	t.Name = name
-	mcp.AddTool(s.mcp, t, h)
+	mcp.AddTool(s.mcp, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
+		res, out, err := h(ctx, req, in)
+		if err != nil || res == nil || res.IsError {
+			return res, nil, err
+		}
+		data, merr := json.Marshal(out)
+		if merr != nil {
+			return nil, nil, fmt.Errorf("marshaling %s result: %w", name, merr)
+		}
+		if res.Meta == nil {
+			res.Meta = mcp.Meta{}
+		}
+		res.Meta[ResultMetaKey] = json.RawMessage(data)
+		return res, nil, nil
+	})
 }
 
 func (s *Server) registerTools() {

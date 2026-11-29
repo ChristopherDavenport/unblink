@@ -62,7 +62,7 @@ func TestReadContinuationNote(t *testing.T) {
 		}
 	}
 	out := text.String()
-	sc, _ := res.StructuredContent.(map[string]any)
+	sc := resultOf(t, res)
 
 	if !strings.Contains(out, "ENTRY 0:") || !strings.Contains(out, "ENTRY 20:") {
 		t.Errorf("first page stops before the list instead of running into it:\n%s", tail(out))
@@ -143,7 +143,7 @@ func TestReadArticleCoverageNote(t *testing.T) {
 				text.WriteString(tc.Text)
 			}
 		}
-		sc, _ := res.StructuredContent.(map[string]any)
+		sc := resultOf(t, res)
 		return text.String(), sc
 	}
 

@@ -77,7 +77,7 @@ func TestReadNotesForFallbacks(t *testing.T) {
 		if res.IsError {
 			t.Fatalf("read error: %s", text.String())
 		}
-		structured, _ := res.StructuredContent.(map[string]any)
+		structured := resultOf(t, res)
 		return text.String(), structured
 	}
 

@@ -82,8 +82,10 @@ func (s *Server) handleRead(ctx context.Context, _ *mcp.CallToolRequest, args re
 		return errorResult(err), browser.ReadResult{}, nil
 	}
 	// Fence the fetched page content as untrusted; unblink's own pagination/wait
-	// notes stay outside the fence so they read as trusted server output.
-	text := s.frame(r.Markdown)
+	// notes stay outside the fence so they read as trusted server output. The
+	// result's other fields (js_errors, dialogs, pagination) close the fenced
+	// region: errors and dialog messages come from the page.
+	text := s.frame(r.Markdown + readMeta(r))
 	if r.Truncated {
 		text += continuationNote(r)
 	}
@@ -131,10 +133,10 @@ func (s *Server) handleRead(ctx context.Context, _ *mcp.CallToolRequest, args re
 		text += "\n\n---\n_The page's JavaScript ran but left almost none of the server-rendered content (a crashed hydration, or an error/consent shell), so its result was discarded: this is the page as the server sent it, as with render=false. Content only JavaScript adds is absent._\n"
 	}
 	if len(r.JSErrors) > 0 {
-		text += fmt.Sprintf("\n\n---\n_%d uncaught JavaScript error(s) during render — the page may not be fully hydrated (see js_errors in the structured result)._\n", len(r.JSErrors))
+		text += fmt.Sprintf("\n\n---\n_%d uncaught JavaScript error(s) during render — the page may not be fully hydrated (see js_errors in the result metadata)._\n", len(r.JSErrors))
 	}
 	if n := len(r.Dialogs) + r.DialogsTruncated; n > 0 {
-		text += fmt.Sprintf("\n\n---\n_The page raised %d alert/confirm/prompt dialog(s) while loading; confirm was answered OK and prompt Cancel (see dialogs in the structured result)._\n", n)
+		text += fmt.Sprintf("\n\n---\n_The page raised %d alert/confirm/prompt dialog(s) while loading; confirm was answered OK and prompt Cancel (see dialogs in the result metadata)._\n", n)
 	}
 	if r.ImageBytes != nil {
 		// Image + include_bytes: return the manifest text and the raw pixels as a
@@ -147,6 +149,17 @@ func (s *Server) handleRead(ctx context.Context, _ *mcp.CallToolRequest, args re
 		}, *r, nil
 	}
 	return textResult(text), *r, nil
+}
+
+// readMeta renders read's fields other than the Markdown (mode, pagination,
+// js_errors, dialogs, render diagnostics) as one compact JSON line: the model's
+// copy of the typed result programmatic clients get in _meta.
+func readMeta(r *browser.ReadResult) string {
+	data, err := json.Marshal(r)
+	if err != nil {
+		return fmt.Sprintf("\n\nresult metadata unavailable: %v", err)
+	}
+	return "\n\nresult metadata: " + string(data)
 }
 
 // --- browse ---

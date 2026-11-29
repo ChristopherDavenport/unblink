@@ -46,7 +46,7 @@ func toolCaller(t *testing.T, b *browser.Browser, cfg Config) func(name string, 
 		if res.IsError {
 			t.Fatalf("%s error: %v", name, res.Content[0].(*mcp.TextContent).Text)
 		}
-		m, _ := res.StructuredContent.(map[string]any)
+		m := resultOf(t, res)
 		return m
 	}
 }
