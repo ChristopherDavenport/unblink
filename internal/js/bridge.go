@@ -260,6 +260,10 @@ type bridge struct {
 	// window). A persistent live Context polls it to detect "network idle" since a
 	// Start()ed loop's jobCount never reaches zero. Written/read on the loop goroutine.
 	pending atomic.Int32
+	// clockSkew is how far the settle has advanced the page's clock past real
+	// time, in nanoseconds (virtual time: see installClock and the timer
+	// wrapper's fastForward). Read by the runtime's time source.
+	clockSkew atomic.Int64
 
 	// netCount is the countingTransport installed over the caller's Transport (nil
 	// when the render has no network); render diagnostics read its totals.

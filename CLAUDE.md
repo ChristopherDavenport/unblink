@@ -240,6 +240,13 @@ not `doFetch`).
     only: never a delay over 30s, not a callback re-arming itself, four deep,
     four rounds (`mayPull` in the `globals.go` timer wrapper). Loosening any of
     these turns polls into request loops against the page's origin.
+    Fast-forward is *virtual time* (2026-11-28 amendment): the page's clock is
+    moved to the pulled-in timer's due instant, and each timer already due by
+    then runs once, late, first (`advanceTo`/`dueUnclampedBy` in the wrapper,
+    `installClock`/`clockSkew` on the bridge), so no callback ever sees itself
+    run early. Never step the clock per due time: intervals then tick once per
+    period on the way. Anything that reads time goes through the
+    runtime's time source; never compare the page clock with `time.Now()`.
   - *Timers and queued tasks run from one queue ordered by (due, id)* (the
     `globals.go` timer wrapper). goja arms a native timer per callback and they
     race, so a native firing only means the queue's head is due, and it runs

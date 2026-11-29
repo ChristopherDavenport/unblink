@@ -2,8 +2,10 @@ package js
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/dop251/goja"
 )
@@ -36,6 +38,16 @@ func (b *bridge) installGlobals(win *goja.Object) {
 	// that escapes a script.
 	_ = vm.Set("__unblinkReportUncaught", func(call goja.FunctionCall) goja.Value {
 		b.reportThrown(call.Argument(0))
+		return goja.Undefined()
+	})
+
+	// Virtual time for the prelude's timer wrapper (consumed and deleted by it):
+	// before the settle runs a timer ahead of its delay, the page's clock is
+	// moved to the instant the timer was due.
+	_ = vm.Set("__unblinkAdvanceClock", func(call goja.FunctionCall) goja.Value {
+		if ms := call.Argument(0).ToFloat(); ms > 0 && !math.IsInf(ms, 0) {
+			b.advanceClock(time.Duration(ms * float64(time.Millisecond)))
+		}
 		return goja.Undefined()
 	})
 
@@ -418,6 +430,8 @@ const preludeJS = `
     // the event loop.
     var reportUncaught = window.__unblinkReportUncaught;
     delete window.__unblinkReportUncaught;
+    var advanceClock = window.__unblinkAdvanceClock;
+    delete window.__unblinkAdvanceClock;
     function run(cb, args) {
       if (!reportUncaught) { cb.apply(undefined, args); return; }
       try { cb.apply(undefined, args); } catch (e) { reportUncaught(e); }
@@ -521,11 +535,55 @@ const preludeJS = `
     // poll calls it when nothing else is going on — once per timer pending at
     // that moment, newRound set on the first — so a page whose only pending
     // work is long timers does not wait out most of the budget for them.
+    //
+    // It is virtual time, as in headless Chromium's virtual-time budget: the
+    // page's clock is first moved to the instant the timer was due, so the
+    // callback, and anything reading Date.now() or performance.now(), sees its
+    // whole delay pass; nothing runs before its time on the page's own clock.
+    // Each timer that was not pulled in but was already due by that instant
+    // runs first, once, in (due, id) order, one per call so microtasks drain
+    // between them: late, as a browser may run any timer, never early. The
+    // clock is not stepped from one due time to the next: an interval every
+    // 100 ms would then tick seventy times on the way to a 7 s timer.
+    var drain = [], drainFor;
+    function dueUnclampedBy(t) {
+      var out = [];
+      for (var i = 0; i < qn; i++) {
+        var q = queue[i];
+        if (!q.dead && q.due <= t && clamped[q.id] === undefined) out.push(q);
+      }
+      return out.sort(function (x, y) { return before(x, y) ? -1 : 1; });
+    }
+    // advanceTo moves the page's clock forward to instant t, never back.
+    function advanceTo(t) {
+      var skip = t - realNow();
+      if (skip <= 0 || !advanceClock) return;
+      advanceClock(skip);
+      // The deadlines are instants on the page's clock; the real budget did
+      // not move, so they move with it.
+      if (deadline > 0) { deadline += skip; budgetEnd += skip; }
+    }
     function fastForward(newRound) {
       if (newRound) pullRounds++;
       var best, due = Infinity, k;
       for (k in clamped) { if (clamped[k] < due) { due = clamped[k]; best = k; } }
       if (best === undefined) return false;
+      if (drainFor !== best) {
+        drainFor = best;
+        advanceTo(due);
+        drain = dueUnclampedBy(due);
+      }
+      while (drain.length > 0) {
+        var other = drain.shift();
+        if (other.dead || entries[other.id] !== other) continue; // ran or was cleared meanwhile
+        var ot = live[other.id];
+        delete live[other.id];
+        kill(other);
+        if (ot !== undefined) nativeClear(ot.h);
+        other.run();
+        return true;
+      }
+      drainFor = undefined;
       var t = live[best], e = entries[best], fire = fires[best];
       delete live[best];
       if (e !== undefined) kill(e);

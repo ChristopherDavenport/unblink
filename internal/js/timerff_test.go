@@ -167,3 +167,36 @@ func TestTimerClampIgnoresVeryLongDelays(t *testing.T) {
 		t.Errorf("render took %v; an unpulled timer must not hold the settle", el)
 	}
 }
+
+// Fast-forward is virtual time: the page's clock moves to the instant a
+// pulled-in timer was due, so its callback sees its whole delay pass on
+// Date.now() and performance.now(), never an early run. A shorter timer that
+// was not pulled in, but falls due by then, runs first, once, late. An
+// interval ticks once per jump of the clock, not once per period.
+func TestTimerFastForwardAdvancesThePageClock(t *testing.T) {
+	start := time.Now()
+	out, diag := renderDiagBudget(t, `<html><body><div id="out"></div>
+		<script>
+		  var t0 = Date.now(), p0 = performance.now(), log = [];
+		  function note(s, ms) {
+		    var d = Date.now() - t0, p = performance.now() - p0;
+		    log.push(s + ':' + (d >= ms && d < 8000) + '/' + (p >= ms && p < 8000));
+		    document.getElementById('out').textContent = log.join(',');
+		  }
+		  var ticks = 0;
+		  setInterval(function () { ticks++; }, 100);
+		  setTimeout(function () { note('seven', 7000); log.push('ticks=' + (ticks >= 1 && ticks <= 2)); document.getElementById('out').textContent = log.join(','); }, 7000);
+		  setTimeout(function () { note('two', 2000); }, 2000);
+		</script></body></html>`, 5*time.Second)
+	// One tick per jump of the clock (one or two jumps, as the 2 s timer is
+	// or is not itself pulled in), never one per 100 ms period.
+	if !strings.Contains(out, ">two:true/true,seven:true/true,ticks=true<") {
+		t.Errorf("the page saw a timer run early, or out of order:\n%s", out[strings.Index(out, `<div id="out">`):])
+	}
+	if el := time.Since(start); el > time.Second {
+		t.Errorf("render took %v; the timers should have been fast-forwarded", el)
+	}
+	if diag.TimersFastForwarded < 1 {
+		t.Errorf("TimersFastForwarded = %d, want at least 1", diag.TimersFastForwarded)
+	}
+}

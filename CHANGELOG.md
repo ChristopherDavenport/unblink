@@ -101,6 +101,16 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   "19.1.919.1.1019.2.0". Adjacent buttons are now always separated, as table
   cells already were: a control is never part of another control's number
   (`bundlephobia-react` 0.709 → 0.880).
+- **A fast-forwarded timer ran early by the page's own clock.** When the
+  settle runs a pulled-in timer as soon as the page is quiet, it now first
+  moves the page's clock (`Date.now()`, `performance.now()`, event
+  timestamps) to the instant the timer was due. Every shorter timer already
+  due by then runs first, once, late. This is virtual time, like
+  headless Chromium's virtual-time budget: a callback scheduled for 7 s sees
+  7 s pass instead of 100 ms, and no callback ever runs before its due time.
+  The page's clock ends up ahead of the wall clock by the time skipped, at
+  most 30 s per step (ADR 0004, amended 2026-11-28). No corpus page's recall
+  moved.
 
 ## v0.27.0 — 2026-11-28
 

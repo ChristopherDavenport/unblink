@@ -334,7 +334,7 @@ func (e *Engine) Render(ctx context.Context, doc *html.Node, base *url.URL, env 
 		if b = warm.b; b == nil {
 			b = e.prepare(vm, loop)
 		}
-		clockOffset := pinClock(vm, env.ClockStart)
+		clockOffset := b.installClock(vm, env.ClockStart)
 		b.bind(doc, base, env.Transport, env.Cookies, env.Storage, env.SessionStorage, ctx, budget)
 		b.allowCrossOrigin = env.AllowCrossOrigin
 		b.sriEnabled = !env.DisableSRI
@@ -528,14 +528,30 @@ func interruptUntil(vm *goja.Runtime, reason string, stop <-chan struct{}) {
 	}
 }
 
-// pinClock makes the runtime's clock read start-relative time (Env.ClockStart)
-// and returns the offset it applied; a zero start leaves the real clock. Must
-// run before the bridge is bound, which is when the page's time origin is taken.
-func pinClock(vm *goja.Runtime, start time.Time) time.Duration {
-	if start.IsZero() {
-		return 0
+// installClock gives the runtime its page clock and returns the offset
+// Env.ClockStart applied (zero for the real clock). The page reads real time,
+// moved to ClockStart when one is set, plus the virtual time the settle has
+// advanced it by: a timer the settle runs ahead of its wall-clock delay first
+// moves the page's clock to the instant it was due (advanceClock), so the page
+// never sees a callback run early. Must run before the bridge is bound, which
+// is when the page's time origin is taken.
+func (b *bridge) installClock(vm *goja.Runtime, start time.Time) time.Duration {
+	var off time.Duration
+	if !start.IsZero() {
+		off = time.Until(start)
 	}
-	off := time.Until(start)
-	vm.SetTimeSource(func() time.Time { return time.Now().Add(off) })
+	b.clockSkew.Store(0)
+	vm.SetTimeSource(func() time.Time { return time.Now().Add(off + time.Duration(b.clockSkew.Load())) })
 	return off
+}
+
+// maxClockAdvance bounds one advanceClock step: the timer wrapper never pulls
+// in a delay over 30s (maxPullDelay), so a larger step is a bug, not a timer.
+const maxClockAdvance = 30 * time.Second
+
+// advanceClock moves the page's clock forward by d (virtual time).
+func (b *bridge) advanceClock(d time.Duration) {
+	if d > 0 {
+		b.clockSkew.Add(int64(min(d, maxClockAdvance)))
+	}
 }

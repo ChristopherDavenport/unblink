@@ -191,3 +191,32 @@ Known cost: a guard such as `setTimeout(reject, 5000)` was already pulled in to
 the request holds the fast-forward; if it is something the engine will never
 deliver (a custom element that is never defined), the guard fires sooner than a
 browser's would. That was true before, 600 ms earlier than the budget.
+
+## Amendment (2026-11-28): fast-forward is virtual time
+
+Running a pulled-in timer when the page is quiet ran it before its delay had
+passed on the page's own clock: a callback scheduled for 7 s could read
+`Date.now()` 100 ms after it was armed. That is a browser telling the page
+something false about time, and any page that measures its own timers can see
+it.
+
+The fast-forward now works like headless Chromium's virtual-time budget. Before
+it runs a pulled-in timer, the page's clock (`Date`, `performance.now()`, event
+timestamps, everything that reads the runtime's time source) is moved forward to
+the instant the timer was due. Every timer that was not pulled in but is due by
+that instant runs first, once, in due order, one task each so microtasks drain
+between them as between any two timers. No callback runs before its due time on
+the page's clock. Some run later than a browser would run them, which timers are
+always allowed to do. The clock jumps; it does not step from one due time to the
+next. Stepping was tried first: a 100 ms interval then ticked once per period on
+the way to the pulled-in timer, and the corpus spent ten times as many
+fast-forwards (167 → 1,085) and 12 s more settling (govuk-radios 0.14 → 3.3 s).
+
+The page's clock therefore runs ahead of the wall clock by the time skipped,
+bounded by the pull-in rules above (a step is at most 30 s, and there are at
+most four rounds). The engine records the skew on the bridge (`clockSkew`,
+applied by `installClock`). The timer clamp's deadlines are instants on the
+page's clock, so they move by the same amount, and the real render budget does
+not move. Network, cookies and the settle's own timing use the wall clock.
+
+Measured on the corpus, same captures: no page's recall moved.
