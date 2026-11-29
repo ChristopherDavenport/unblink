@@ -220,3 +220,27 @@ page's clock, so they move by the same amount, and the real render budget does
 not move. Network, cookies and the settle's own timing use the wall clock.
 
 Measured on the corpus, same captures: no page's recall moved.
+
+## Amendment (2026-11-28): timers inside the budget are pulled in too
+
+Only a timer that would outlast the clamp deadline (the budget less 600 ms,
+about 4.4 s) was pulled in. A timer between the 60 ms quiet window and that
+deadline was neither waited for nor run, so content behind a 7 s timer reached
+the snapshot and content behind a 2 s one did not. htmx's lazy-load demo answers
+its request from a fake server after `setTimeout(…, 2000)`. It scored 0.804, and
+0.990 with a 2 s budget, because the timer then outlasted the deadline.
+
+A one-shot timer of 50 ms or more inside the budget is now pulled in at its own
+delay (`minPullDelay`), under the same bounds as every pull-in: never over 30 s,
+three times per callback, four deep, four rounds. Fast-forward runs it in virtual
+time, so the page sees its full delay. That is what makes running it early
+honest. Without virtual time this change would have made more callbacks
+observably early.
+
+Measured on the corpus, same captures: `htmx-lazy-load` 0.804 → 0.990 and
+`dw-persian` 0.554 → 0.842, now stable (its consent script's 100 ms retry now
+runs). No page fell. Total read time rose 2% (127.7 → 130.1 s), the median
+read 303 → 367 ms, the 90th percentile 3.54 → 3.47 s, and fast-forwards
+179 → 745. Requests rose 7,548 → 7,570; the new ones are almost all analytics
+beacons whose `gtag` timers now run, which a browser sends as well. A
+self-re-arming poll still runs at most three times.

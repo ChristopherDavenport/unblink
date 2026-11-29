@@ -236,7 +236,9 @@ not `doFetch`).
     pulled in, 32 per render.
   - *Pulled-in timers are fast-forwarded* (ADR 0004, 2026-11-28 amendment): the
     settle runs them in due order as soon as nothing else is pending, instead of
-    waiting for their clamped delay. A pull-in is for content behind a timer
+    waiting for their clamped delay. A one-shot timer is pulled in when it
+    outlasts the deadline or, at its own delay, when it is 50 ms or more
+    (`minPullDelay`). A pull-in is for content behind a timer
     only: never a delay over 30s, not a callback re-arming itself, four deep,
     four rounds (`mayPull` in the `globals.go` timer wrapper). Loosening any of
     these turns polls into request loops against the page's origin.

@@ -111,6 +111,15 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   The page's clock ends up ahead of the wall clock by the time skipped, at
   most 30 s per step (ADR 0004, amended 2026-11-28). No corpus page's recall
   moved.
+- **Content behind a timer shorter than the budget was lost.** Only a timer
+  that would outlast the timer-clamp deadline (about 4.4 s at the default
+  budget) was pulled into the render, so content behind a 7 s timer arrived
+  and content behind a 2 s one did not. A one-shot timer of 50 ms or more is
+  now pulled in at its own delay, under the same bounds as before (never over
+  30 s, three times per callback), and fast-forwarded in virtual time
+  (`htmx-lazy-load` 0.804 → 0.990; `dw-persian` steady at 0.842). Pages send
+  a few more of the requests a browser would send in that time, mostly
+  analytics beacons.
 
 ## v0.27.0 — 2026-11-28
 

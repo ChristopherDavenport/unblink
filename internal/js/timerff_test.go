@@ -200,3 +200,44 @@ func TestTimerFastForwardAdvancesThePageClock(t *testing.T) {
 		t.Errorf("TimersFastForwarded = %d, want at least 1", diag.TimersFastForwarded)
 	}
 }
+
+// A timer inside the budget but past the quiet window was neither waited for
+// nor run: htmx-lazy-load's demo answers its request after
+// setTimeout(..., 2000), and that content was lost while content behind a
+// 7 s timer was kept. It is pulled in at its own delay and fast-forwarded in
+// virtual time.
+func TestTimerPullInWithinTheBudget(t *testing.T) {
+	start := time.Now()
+	out, diag := renderDiagBudget(t, `<html><body><div id="out">before</div>
+		<script>
+		  var t0 = Date.now();
+		  setTimeout(function () { document.getElementById('out').textContent = 'late ' + (Date.now() - t0 >= 2000); }, 2000);
+		</script></body></html>`, 5*time.Second)
+	if !strings.Contains(out, ">late true<") {
+		t.Fatalf("content behind a 2 s timer missing, or the page saw it run early:\n%s", out)
+	}
+	if el := time.Since(start); el > time.Second {
+		t.Errorf("render took %v; the timer should have been fast-forwarded", el)
+	}
+	if diag.TimersFastForwarded != 1 {
+		t.Errorf("TimersFastForwarded = %d, want 1", diag.TimersFastForwarded)
+	}
+}
+
+// A one-second poll is pulled in at most pullsPerCallback times and then
+// keeps its real delay, so it neither loops nor pins the settle.
+func TestTimerPullInBoundsAShortPoll(t *testing.T) {
+	start := time.Now()
+	out, _ := renderDiagBudget(t, `<html><body><div id="out">0</div>
+		<script>
+		  var n = 0;
+		  function poll() { document.getElementById('out').textContent = String(++n); setTimeout(poll, 1000); }
+		  setTimeout(poll, 1000);
+		</script></body></html>`, 5*time.Second)
+	if n := counterIn(t, out); n < 1 || n > 3 {
+		t.Errorf("a 1 s poll ran %d times, want 1..3", n)
+	}
+	if el := time.Since(start); el > 2*time.Second {
+		t.Errorf("render took %v; a re-armed poll must not hold the settle", el)
+	}
+}

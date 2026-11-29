@@ -391,8 +391,9 @@ const preludeJS = `
       budgetEnd = (typeof window.__unblinkTimerBudgetEndMs === 'number') ? window.__unblinkTimerBudgetEndMs : deadline;
     });
     var lateClamps = 32;
-    // clamped tracks one-shot timers whose delay was pulled in because it
-    // exceeded the budget: id -> the instant it was originally due. The settle
+    // clamped tracks one-shot timers that were pulled in (a delay past the
+    // deadline, or one of minPullDelay or more inside it): id -> the instant
+    // it was originally due. The settle
     // poll holds open while any remain unfired, so a clamped timer's deferred
     // content lands before the snapshot, and once the page is otherwise quiet
     // it runs them early in due order (fastForward) instead of waiting out the
@@ -416,6 +417,8 @@ const preludeJS = `
     var pulls = (typeof WeakMap === 'function') ? new WeakMap() : null;
     var pullDepth = 0, maxPullDepth = 4, pullsPerCallback = 3;
     var pullRounds = 0, maxPullRounds = 4, maxPullDelay = 30000;
+    // A shorter delay fires within the settle's quiet window (60 ms) anyway.
+    var minPullDelay = 50;
     function mayPull(fn, ms) {
       if (ms > maxPullDelay || pullRounds >= maxPullRounds || pullDepth >= maxPullDepth) return false;
       if (!pulls || typeof fn !== 'function') return true;
@@ -517,6 +520,12 @@ const preludeJS = `
         var now = realNow(), remaining = deadline - now;
         if (remaining > 0) {
           if (ms > remaining && mayPull(fn, ms)) { clamped[id] = now + ms; ms = remaining; depth = pullDepth + 1; }
+          // A delay inside the budget but longer than the settle's quiet
+          // window would neither be waited for nor fire before the snapshot:
+          // content behind a 2 s timer (a demo's fake server, a splash) was
+          // lost while content behind a 7 s one was kept. It is pulled in at
+          // its own delay, under the same bounds, and runs in virtual time.
+          else if (ms >= minPullDelay && mayPull(fn, ms)) { clamped[id] = now + ms; depth = pullDepth + 1; }
         } else if (ms > budgetEnd - now && lateClamps > 0 && mayPull(fn, ms)) {
           lateClamps--; clamped[id] = now + ms; ms = 0; depth = pullDepth + 1;
         }
