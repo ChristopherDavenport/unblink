@@ -136,6 +136,15 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   a client that unblink runs page JavaScript in its own engine with no layout,
   what page scripts see (nominal geometry, virtual time), and which APIs are
   absent, so a result is not taken for a full browser's.
+- **`Worker` and `SharedWorker` are no longer inert stubs.** Construction
+  succeeded and messages went nowhere, which told a page it had a worker when
+  nothing ran. A page that falls back when a worker cannot start never fell
+  back: hackerweb's `try { new Worker(…) } catch { XHR }` never loaded its
+  stories, even live. Both are now undefined, as for any API the engine lacks,
+  so feature detection and guarded construction take the page's main-thread
+  path. Pages that use a worker for search (svelte.dev, lit.dev) now report
+  `Worker is not defined` in `js_errors` where they used to wait silently. No
+  corpus page's recall moved.
 
 ## v0.27.0 — 2026-11-28
 

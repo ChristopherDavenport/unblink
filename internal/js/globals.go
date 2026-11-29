@@ -802,19 +802,12 @@ const preludeJS = `
     window.Image = Img;
   }
 
-  // Worker/SharedWorker: inert stubs — construction succeeds, messages go
-  // nowhere. Apps that offload work keep running on their main-thread fallback
-  // path (or simply never receive results) instead of throwing at load.
-  if (typeof window.Worker === 'undefined') {
-    var Wk = function () { this.onmessage = null; this.onmessageerror = null; this.onerror = null; };
-    Wk.prototype.postMessage = noop; Wk.prototype.terminate = noop;
-    Wk.prototype.addEventListener = noop; Wk.prototype.removeEventListener = noop;
-    Wk.prototype.dispatchEvent = function () { return true; };
-    window.Worker = Wk;
-    window.SharedWorker = function () {
-      this.port = { postMessage: noop, start: noop, close: noop, addEventListener: noop, removeEventListener: noop, onmessage: null };
-    };
-  }
+  // Worker and SharedWorker are not defined: the engine runs no workers
+  // (a non-goal), and an API it lacks stays undefined so feature detection
+  // tells the truth. An inert stub (construction succeeded, messages went
+  // nowhere) defeated the fallback a page takes when a worker cannot start:
+  // hackerweb's "try { new Worker(...) } catch { use XHR }" never loaded its
+  // stories, even live.
 
   window.requestAnimationFrame = function (cb) {
     return setTimeout(function () { cb(typeof Date.now === 'function' ? Date.now() : 0); }, 0);

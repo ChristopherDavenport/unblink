@@ -244,8 +244,9 @@ live runtimes are capped (`--js-max-live`, LRU torn down) and both
 `window.localStorage` and `window.sessionStorage` persist per session (a session
 is a tab), so SPA auth/state flows survive across calls. Common globals
 that bundles use without feature-detection are covered: `structuredClone`, a
-connection-less `WebSocket` stub (error→close), inert `Worker`, append-mode
-`document.write`, and `hashchange`.
+connection-less `WebSocket` stub (error→close), append-mode
+`document.write`, and `hashchange`. `Worker` is left undefined (workers do not
+run), so a page's own fallback takes over.
 The engine (on by default) renders the **mainstream SPA frameworks** (React, Vue,
 Preact, Svelte, Lit / web components) via a flat-DOM model — a real
 Node/Element/HTMLElement prototype chain, MutationObserver, custom-element upgrade,
