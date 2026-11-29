@@ -21,6 +21,17 @@ All notable changes are recorded here. Earlier history lives in the phase log of
 
 ### Fixed
 
+- **An accordion's header vanished from an article, and nothing said the
+  section existed.** readability drops every `<button>` from an article, so a
+  script-driven accordion lost its header: on consumerfinance.gov's Regulation
+  Z, all 30 "Official interpretation of …" headers on § 1026.2 were gone, and
+  with JavaScript off the commentary ran on from the rule text unlabelled. A
+  disclosure control (a `<button>` or `role="button"` with `aria-expanded`) is
+  now kept as a label in every mode, and a collapsed one is marked `▸ ` like a
+  closed `<details>`. Its panel is still dropped when the page hides it. `read`
+  reports `collapsed_sections` and says how to open one (`controls`, then
+  `interact`). On the real-page corpus, mean article recall rose 0.842 → 0.845
+  (swagger-petstore 0.336 → 0.615).
 - **A `go install` build told MCP clients it had no version.** The server's
   `serverInfo.version` came from the release-only `-ldflags` override, so a
   binary built with `go install …@vX.Y.Z` reported an empty version while

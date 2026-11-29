@@ -100,3 +100,41 @@ func TestSVGTextIsLabels(t *testing.T) {
 		t.Errorf("SVG source or run-together labels in output:\n%s", md)
 	}
 }
+
+// An accordion header is kept as a label in an article, though readability
+// drops every <button>; a collapsed one is marked and counted, its hidden panel
+// stays out, and an open one's panel is the article's content.
+func TestDisclosureLabelsSurviveArticle(t *testing.T) {
+	var prose strings.Builder
+	for i := 0; i < 12; i++ {
+		prose.WriteString(`<p>RULE paragraph of the regulation text, long enough that readability scores this block as the article body and keeps it whole.</p>`)
+	}
+	body := `<main><article><h1>Section 2</h1>` + prose.String() + `
+		<div class="o-expandable"><button aria-expanded="false"><span>Official interpretation of 2(a)(2)</span></button>
+			<div hidden=""><p>COMMENTARY-HIDDEN text of the interpretation.</p></div></div>
+		<div class="o-expandable"><button aria-expanded="true"><span>Official interpretation of 2(a)(3)</span></button>
+			<div><p>COMMENTARY-OPEN text of the interpretation, which the page shows.</p></div></div>
+		` + prose.String() + `</article></main>`
+	p := newPage(t, body)
+	if err := reduce.Article(p, true); err != nil {
+		t.Fatalf("Article: %v", err)
+	}
+	if p.Article.Source != "readability" {
+		t.Fatalf("source = %q, want a readability article", p.Article.Source)
+	}
+	md := markdown(t, p)
+	for _, want := range []string{"▸ Official interpretation of 2(a)(2)", "Official interpretation of 2(a)(3)", "COMMENTARY-OPEN"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("Markdown missing %q:\n%s", want, md)
+		}
+	}
+	if strings.Contains(md, "COMMENTARY-HIDDEN") || strings.Contains(md, "▸ Official interpretation of 2(a)(3)") {
+		t.Errorf("hidden panel emitted, or open header marked:\n%s", md)
+	}
+	if p.Article.Collapsed != 1 {
+		t.Errorf("Collapsed = %d, want 1", p.Article.Collapsed)
+	}
+	if doc := renderDoc(t, p); strings.Contains(doc, "data-unblink-disclosure") || !strings.Contains(doc, `aria-expanded="false"`) {
+		t.Error("marking leaked into the shared document")
+	}
+}
