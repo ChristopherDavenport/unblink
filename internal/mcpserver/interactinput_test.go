@@ -51,7 +51,7 @@ func mcpClient(t *testing.T, body string) (call func(string, map[string]any) (ma
 		if res.IsError {
 			return nil, res.Content[0].(*mcp.TextContent).Text
 		}
-		m, _ := res.StructuredContent.(map[string]any)
+		m := resultOf(t, res)
 		return m, ""
 	}, srv.URL
 }

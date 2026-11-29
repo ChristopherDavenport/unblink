@@ -171,8 +171,9 @@ func parseToolResult(raw json.RawMessage) toolResult {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
-		StructuredContent json.RawMessage `json:"structuredContent"`
-		IsError           bool            `json:"isError"`
+		StructuredContent json.RawMessage            `json:"structuredContent"`
+		Meta              map[string]json.RawMessage `json:"_meta"`
+		IsError           bool                       `json:"isError"`
 	}
 	if json.Unmarshal(raw, &res) != nil {
 		return toolResult{text: string(raw)}
@@ -187,12 +188,22 @@ func parseToolResult(raw json.RawMessage) toolResult {
 		}
 		sb.WriteString(c.Text)
 	}
-	t := toolResult{text: sb.String(), structured: res.StructuredContent, isError: res.IsError}
+	structured := res.StructuredContent
+	if len(structured) == 0 {
+		// unblink sends its typed result in _meta, not structuredContent, so a
+		// host shows the model the text (which the meter counts) and not the JSON.
+		structured = res.Meta[unblinkResultMetaKey]
+	}
+	t := toolResult{text: sb.String(), structured: structured, isError: res.IsError}
 	if t.text == "" && len(res.StructuredContent) > 0 {
 		t.text = string(res.StructuredContent)
 	}
 	return t
 }
+
+// unblinkResultMetaKey mirrors mcpserver.ResultMetaKey (this module cannot
+// import unblink's internal packages).
+const unblinkResultMetaKey = "io.github.christopherdavenport.unblink/result"
 
 // toolInfo is one tools/list entry.
 type toolInfo struct {

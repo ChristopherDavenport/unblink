@@ -5,6 +5,20 @@ All notable changes are recorded here. Earlier history lives in the phase log of
 
 ## Unreleased
 
+### Changed
+
+- **Tool results no longer carry `structuredContent`; the typed result moved
+  to `_meta`.** A host that receives `structuredContent` shows the model that
+  JSON instead of the text content, and Claude Code does. `read`'s Markdown was
+  only in the text, so an agent there got the page's metadata and none of its
+  content. The untrusted-content fence was only in the text too, so every
+  tool's page-derived fields reached the model unfenced. Tools now declare no
+  output schema. The text content is the whole model-facing result, fenced:
+  `read` closes its fenced region with a `result metadata:` JSON line carrying
+  `js_errors`, dialogs and pagination, which text-only hosts never showed
+  before. Programmatic clients read the same typed value from
+  `_meta["io.github.christopherdavenport.unblink/result"]`.
+
 ### Fixed
 
 - **A `go install` build told MCP clients it had no version.** The server's

@@ -75,7 +75,7 @@ func TestInteractWaitWiring(t *testing.T) {
 		if res.IsError {
 			t.Fatalf("%s error: %v", name, res.Content[0].(*mcp.TextContent).Text)
 		}
-		m, _ := res.StructuredContent.(map[string]any)
+		m := resultOf(t, res)
 		return m
 	}
 	headings := func(m map[string]any) string {

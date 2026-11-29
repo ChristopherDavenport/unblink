@@ -299,10 +299,10 @@ func resultText(r *mcp.CallToolResult) string {
 }
 
 func structured(r *mcp.CallToolResult, v any) error {
-	if r == nil || r.StructuredContent == nil {
-		return fmt.Errorf("no structured content")
+	if r == nil || r.Meta[mcpserver.ResultMetaKey] == nil {
+		return fmt.Errorf("no typed result in _meta")
 	}
-	data, err := json.Marshal(r.StructuredContent)
+	data, err := json.Marshal(r.Meta[mcpserver.ResultMetaKey])
 	if err != nil {
 		return err
 	}

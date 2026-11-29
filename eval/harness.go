@@ -258,14 +258,15 @@ func imageOf(r *mcp.CallToolResult) (*mcp.ImageContent, bool) {
 	return nil, false
 }
 
-// into re-marshals a result's StructuredContent into v. The client receives
-// StructuredContent as decoded JSON (map[string]any), so a marshal/unmarshal
-// round-trip is the portable way to land it in a typed struct.
+// into re-marshals a result's typed value (carried in _meta under
+// mcpserver.ResultMetaKey) into v. The client receives it as decoded JSON
+// (map[string]any), so a marshal/unmarshal round-trip is the portable way to
+// land it in a typed struct.
 func into(r *mcp.CallToolResult, v any) error {
-	if r == nil || r.StructuredContent == nil {
-		return fmt.Errorf("result has no structured content")
+	if r == nil || r.Meta[mcpserver.ResultMetaKey] == nil {
+		return fmt.Errorf("result has no typed value in _meta")
 	}
-	data, err := json.Marshal(r.StructuredContent)
+	data, err := json.Marshal(r.Meta[mcpserver.ResultMetaKey])
 	if err != nil {
 		return err
 	}
