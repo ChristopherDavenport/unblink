@@ -31,6 +31,11 @@ func TestServerInstructionsDiscloseTheEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = cs.Close() }()
+	// serverInfo carries the same version as --version: a go install build
+	// has no ldflags override, only the module version in its build info.
+	if v := cs.InitializeResult().ServerInfo.Version; v == "" || v != Version() {
+		t.Errorf("serverInfo.version = %q, want %q", v, Version())
+	}
 	got := cs.InitializeResult().Instructions
 	for _, want := range []string{"not Chromium", "no layout engine", "no height", "virtual time", "WebAssembly"} {
 		if !strings.Contains(got, want) {

@@ -3,6 +3,16 @@
 All notable changes are recorded here. Earlier history lives in the phase log of
 [docs/architecture.md](docs/architecture.md).
 
+## Unreleased
+
+### Fixed
+
+- **A `go install` build told MCP clients it had no version.** The server's
+  `serverInfo.version` came from the release-only `-ldflags` override, so a
+  binary built with `go install …@vX.Y.Z` reported an empty version while
+  `--version` printed the right one. Both now come from the same lookup: the
+  override when set, else the module version in the build info.
+
 ## v0.28.0 — 2026-11-28
 
 ### Fixed

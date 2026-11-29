@@ -94,7 +94,7 @@ func New(b *browser.Browser, cfg Config) *Server {
 		slog.Warn("search needs a provider (--search-provider) but none is configured; not registered")
 	}
 	s := &Server{
-		mcp:        mcp.NewServer(&mcp.Implementation{Name: "unblink", Version: version}, &mcp.ServerOptions{Instructions: serverInstructions}),
+		mcp:        mcp.NewServer(&mcp.Implementation{Name: "unblink", Version: Version()}, &mcp.ServerOptions{Instructions: serverInstructions}),
 		browser:    b,
 		safeOutput: cfg.SafeOutput,
 		enabled:    enabled,
