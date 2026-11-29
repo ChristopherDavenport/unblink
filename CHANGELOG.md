@@ -31,7 +31,11 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   closed `<details>`. Its panel is still dropped when the page hides it. `read`
   reports `collapsed_sections` and says how to open one (`controls`, then
   `interact`). On the real-page corpus, mean article recall rose 0.842 → 0.845
-  (swagger-petstore 0.336 → 0.615).
+  (swagger-petstore 0.336 → 0.615). Server HTML often sends an accordion
+  before its script adds `aria-expanded`, so a `<button>` of three or more
+  words directly followed by a panel of 200 or more bytes of text is a header
+  too: with `render=false`, 27 of § 1026.2's 30 commentary blocks are now
+  headed, and discourse-meta's article recall rose 0.369 → 0.594.
 - **A `go install` build told MCP clients it had no version.** The server's
   `serverInfo.version` came from the release-only `-ldflags` override, so a
   binary built with `go install …@vX.Y.Z` reported an empty version while

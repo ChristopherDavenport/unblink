@@ -11,7 +11,11 @@ import (
 //
 // A disclosure control is a <button>, or an element with role="button", that
 // carries aria-expanded: the header of a script-driven accordion, the label a
-// page shows beside content one click away. It is the <details>/<summary>
+// page shows beside content one click away. Server HTML often sends the same
+// accordion before its script adds aria-expanded, so a <button> also counts
+// when it heads a panel: a label of three or more words whose next element
+// sibling holds at least panelMinText bytes of text. One- and two-word buttons
+// ("Copy", "Show more") stay controls, and readability drops them as before. It is the <details>/<summary>
 // pattern built from ARIA, and reduction treats it the same way (see
 // MarkCollapsedDetails): a collapsed one (aria-expanded="false") gains a
 // leading "▸ ". Its label is kept even where reduction drops controls:
@@ -83,10 +87,36 @@ func HasDisclosures(root *html.Node) bool {
 }
 
 func isDisclosureControl(n *html.Node) bool {
-	if n.Namespace != "" || !hasAttr(n, "aria-expanded") {
+	if n.Namespace != "" {
 		return false
 	}
+	if !hasAttr(n, "aria-expanded") {
+		return n.DataAtom == atom.Button && headsPanel(n)
+	}
 	return n.DataAtom == atom.Button || strings.EqualFold(strings.TrimSpace(attr(n, "role")), "button")
+}
+
+// Thresholds for a <button> without aria-expanded to count as an accordion
+// header (see MarkDisclosures). On the real-page corpus they label
+// discourse-meta's and validator-w3's sections (article recall 0.369 → 0.594
+// and 0.944 → 1.000) and move no other page's score by more than 0.005.
+const (
+	headerMinWords = 3
+	panelMinText   = 200
+)
+
+// headsPanel reports whether button n is a multi-word label directly followed
+// by an element holding substantial text: the server-rendered shape of an
+// accordion header and its panel.
+func headsPanel(n *html.Node) bool {
+	if len(strings.Fields(textOf(n))) < headerMinWords {
+		return false
+	}
+	sib := n.NextSibling
+	for sib != nil && sib.Type != html.ElementNode {
+		sib = sib.NextSibling
+	}
+	return sib != nil && len(strings.TrimSpace(textOf(sib))) >= panelMinText
 }
 
 // markDisclosure rewrites one control.
