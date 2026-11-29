@@ -120,6 +120,22 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   (`htmx-lazy-load` 0.804 → 0.990; `dw-persian` steady at 0.842). Pages send
   a few more of the requests a browser would send in that time, mostly
   analytics beacons.
+- **Page scripts were told every element was hidden.** Element geometry was
+  all zeros, and on the web platform a zero box means "not rendered": jQuery's
+  `:visible` was false everywhere, `offsetParent` was always null, and the
+  engine's own IntersectionObserver contradicted it. Geometry is now one
+  declared model (ADR 0024). `<html>`/`<body>` are the 1280×720 viewport, every
+  other rendered element is a viewport-wide box of no height, and an element
+  that would not be rendered (hidden, `display:none`, a closed dialog or
+  details, detached) is empty. `getBoundingClientRect`, `getClientRects`, the
+  `offset*`/`client*`/`scroll*` sizes, `offsetParent`, ResizeObserver and
+  IntersectionObserver give that one answer. The boxes have no height on
+  purpose: a viewport-tall box was measured too, and it made virtualised code
+  editors show one line. No corpus page moved by more than noise.
+- **The MCP server says what it is.** Its initialisation instructions now tell
+  a client that unblink runs page JavaScript in its own engine with no layout,
+  what page scripts see (nominal geometry, virtual time), and which APIs are
+  absent, so a result is not taken for a full browser's.
 
 ## v0.27.0 — 2026-11-28
 

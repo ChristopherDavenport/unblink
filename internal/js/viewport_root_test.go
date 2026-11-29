@@ -3,7 +3,8 @@ package js_test
 import "testing"
 
 // The viewport root (<html>/<body>) reports the constant 1280x720 viewport,
-// agreeing with innerWidth/innerHeight; every other element stays zero.
+// agreeing with innerWidth/innerHeight; every other rendered element is a
+// viewport-wide block of no height under the nominal geometry (ADR 0024).
 func TestViewportRootGeometry(t *testing.T) {
 	wantJS(t, `<div id="d">x</div>`, `
 		var h = document.documentElement, b = document.body, d = document.getElementById('d');
@@ -12,7 +13,7 @@ func TestViewportRootGeometry(t *testing.T) {
 			rd.width, rd.height, h.clientWidth === innerWidth, h.clientHeight === innerHeight,
 			d.clientHeight, h.getClientRects().length, d.getClientRects().length,
 			document.scrollingElement === h, h.scrollHeight, d.offsetHeight].join(',');`,
-		"0,0,1280,720,1280,720,1280,720,0,0,true,true,0,1,0,true,720,0")
+		"0,0,1280,720,1280,720,1280,720,1280,0,true,true,0,1,1,true,720,0")
 }
 
 // A scroll-spy that climbs ancestors until one has height (Docusaurus's

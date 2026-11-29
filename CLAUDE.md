@@ -509,7 +509,13 @@ not `doFetch`).
   scripts having run is `RenderDiag != nil`; a met `wait_for`/`wait_text` gate is
   never discarded and a live session's runtime tree is never swapped; because the
   guard hides an engine crash behind the static score, check `render_discarded`
-  when judging a corpus page). Add a new
+  when judging a corpus page); 0024 is nominal geometry (`internal/js/geometry.go`:
+  no layout, so geometry is one declared answer — `<html>`/`<body>` are the
+  1280×720 viewport, any other rendered element is a viewport-wide box of **no
+  height** at (0, 0), a non-rendered one (judged as `innerText` judges it) is
+  empty; every geometry API and both observers agree, and the MCP server's
+  initialisation instructions disclose it. A viewport-tall box was measured and
+  rejected: virtualised editors then show one line). Add a new
   ADR when a decision would otherwise live only in a PR description.
   (`reference/` and `internal/config/` were empty scaffolding, deleted in
   Phase 20.)
@@ -535,8 +541,11 @@ not `doFetch`).
   Events cross the boundary correctly (composed path + `target` retargeting +
   `composedPath()`); declarative Shadow DOM (`<template shadowrootmode>`) is flattened
   on the static no-JS path. **Still permanent non-goals** (no layout engine): real
-  *element* layout/geometry and CSSOM (constant-stubbed to zeros/empty, never
-  computed; `el.style` is a declaration block over the `style` attribute so inline
+  *element* layout/geometry and CSSOM (never computed: geometry is the declared
+  *nominal* model of ADR 0024, where `<html>`/`<body>` are the 1280×720 viewport,
+  every other rendered element is a viewport-wide box of no height and a
+  non-rendered one is empty, one answer on every geometry API and observer
+  (`internal/js/geometry.go`); CSSOM is empty; `el.style` is a declaration block over the `style` attribute so inline
   writes reach the tree, but nothing is validated or cascaded), canvas/WebGL, Workers/WebSocket/IndexedDB, and Shadow-DOM *style scoping*
   (`:host`/`::slotted`/`::part`) / slot reprojection / closed-mode privacy from
   extraction. The **viewport

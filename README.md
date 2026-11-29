@@ -254,7 +254,8 @@ and an **encapsulating, composed Shadow DOM**: each shadow root is a detached su
 resolving `<slot>` distribution — into the light tree for extraction. Events cross the
 boundary correctly (composed path, `target` retargeting, `composedPath()`), and
 declarative Shadow DOM (`<template shadowrootmode>`) renders on the static no-JS path.
-Layout/geometry is constant-stubbed (no pixel layout engine), and canvas/WebGL,
+There is no pixel layout engine: element geometry is a declared nominal model
+(every rendered element is a viewport-wide box of no height, ADR 0024), and canvas/WebGL,
 Workers/WebSocket/IndexedDB, and Shadow-DOM *style scoping*
 (`:host`/`::slotted`/`::part`) remain out of scope.
 

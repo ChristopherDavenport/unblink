@@ -862,24 +862,22 @@ func (b *bridge) viewportRect() goja.Value {
 	return o
 }
 
-// installGeometry adds the read-only geometry surface to Element/HTMLElement.
-// Every value is a constant (zeros / null) — documented as fake — except on the
-// viewport root (<html>/<body>, see isViewportRoot), which reports the constant
-// 1280x720 viewport.
+// installGeometry adds the read-only geometry surface to Element/HTMLElement,
+// over the nominal model (geometry.go, ADR 0024): <html>/<body> are the
+// constant 1280x720 viewport, any other element that would be rendered is a
+// viewport-wide block of no height, and one that would not has an empty box.
+// Offsets are zero.
 func (b *bridge) installGeometry() {
 	vm := b.vm
 	el := b.protoElement
 	he := b.protoHTMLElement
 
 	b.protoMethod(el, "getBoundingClientRect", func(n *html.Node, _ goja.FunctionCall) goja.Value {
-		if b.isViewportRoot(n) {
-			return b.viewportRect()
-		}
-		return b.zeroRect()
+		return b.rectFor(n)
 	})
 	b.protoMethod(el, "getClientRects", func(n *html.Node, _ goja.FunctionCall) goja.Value {
-		if b.isViewportRoot(n) {
-			return vm.NewArray(b.viewportRect())
+		if b.isViewportRoot(n) || b.hasBox(n) {
+			return vm.NewArray(b.rectFor(n))
 		}
 		return vm.NewArray()
 	})
@@ -889,21 +887,33 @@ func (b *bridge) installGeometry() {
 	}
 	b.installElementScroll(el, he)
 
-	for name, dim := range map[string]int{
-		"offsetWidth": viewportWidth, "offsetHeight": viewportHeight,
-		"clientWidth": viewportWidth, "clientHeight": viewportHeight,
-		"scrollWidth": viewportWidth, "scrollHeight": viewportHeight,
-		"offsetTop": 0, "offsetLeft": 0, "clientTop": 0, "clientLeft": 0,
+	// {root, other rendered element}; an element without a box reads 0.
+	for name, dim := range map[string][2]int{
+		"offsetWidth": {viewportWidth, viewportWidth}, "offsetHeight": {viewportHeight, nominalBoxHeight},
+		"clientWidth": {viewportWidth, viewportWidth}, "clientHeight": {viewportHeight, nominalBoxHeight},
+		"scrollWidth": {viewportWidth, viewportWidth}, "scrollHeight": {viewportHeight, nominalBoxHeight},
+		"offsetTop": {}, "offsetLeft": {}, "clientTop": {}, "clientLeft": {},
 	} {
 		dim := dim
 		b.protoGetter(he, name, func(n *html.Node) goja.Value {
-			if dim != 0 && b.isViewportRoot(n) {
-				return vm.ToValue(dim)
+			switch {
+			case b.isViewportRoot(n):
+				return vm.ToValue(dim[0])
+			case b.hasBox(n):
+				return vm.ToValue(dim[1])
 			}
 			return vm.ToValue(0)
 		})
 	}
-	b.protoGetter(he, "offsetParent", func(_ *html.Node) goja.Value { return goja.Null() })
+	// The body is every rendered element's offsetParent, as for an element
+	// with no positioned ancestor; <html>, <body> and an element without a box
+	// have none.
+	b.protoGetter(he, "offsetParent", func(n *html.Node) goja.Value {
+		if b.isViewportRoot(n) || !b.hasBox(n) {
+			return goja.Null()
+		}
+		return b.wrap(findTag(b.doc, "body"))
+	})
 }
 
 // --- CharacterData.prototype: Text/Comment members ---

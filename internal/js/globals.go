@@ -51,6 +51,12 @@ func (b *bridge) installGlobals(win *goja.Object) {
 		return goja.Undefined()
 	})
 
+	// The nominal-geometry test for the prelude's observers (consumed and
+	// deleted by it): whether an element would generate a box (geometry.go).
+	_ = vm.Set("__unblinkHasBox", func(call goja.FunctionCall) goja.Value {
+		return vm.ToValue(b.hasBox(b.unwrap(call.Argument(0))))
+	})
+
 	// The prelude's timer wrapper registers its live-timer audit here (consumed
 	// and deleted like __unblinkConsoleError); settlePoll reads it on close.
 	_ = vm.Set("__unblinkRegisterTimerAudit", func(call goja.FunctionCall) goja.Value {
@@ -826,10 +832,22 @@ const preludeJS = `
   // window.innerWidth/screen/devicePixelRatio constants it reads are installed
   // by preludeAPIJS (prelude_api.go).
 
-  // A frozen zero-rect (no layout engine); shared by the geometry observers below.
+  // The observers' rects under the nominal geometry (geometry.go, ADR 0024): an
+  // element that would be rendered is a viewport-wide block of no height at the
+  // viewport's corner, any other has an empty box, as getBoundingClientRect
+  // reports. The root bounds are the viewport.
   function zeroRect() {
     return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: function () { return this; } };
   }
+  function viewRect() {
+    return { x: 0, y: 0, top: 0, left: 0, right: 1280, bottom: 720, width: 1280, height: 720, toJSON: function () { return this; } };
+  }
+  function blockRect() {
+    return { x: 0, y: 0, top: 0, left: 0, right: 1280, bottom: 0, width: 1280, height: 0, toJSON: function () { return this; } };
+  }
+  var hasBoxNative = window.__unblinkHasBox;
+  delete window.__unblinkHasBox;
+  function hasBox(t) { return hasBoxNative ? !!hasBoxNative(t) : false; }
 
   // getComputedStyle returns empty-string values for every property, so guards
   // like getComputedStyle(el).display !== 'none' treat content as visible.
@@ -845,8 +863,9 @@ const preludeJS = `
   // observe real tree mutations; do not stub it here.
   //
   // IntersectionObserver/ResizeObserver have no layout, so they report a single
-  // synthetic "visible / zero-size" entry on a microtask. This makes lazy-loaded,
-  // infinite-scroll, and visibility-gated content render instead of staying blank.
+  // entry on a microtask from the nominal geometry: a rendered target is the
+  // viewport's box, wholly in view. This makes lazy-loaded, infinite-scroll,
+  // and visibility-gated content render instead of staying blank.
   //
   // An interact scroll step (scroll.go) then tells every observer still
   // watching something that its targets left view and came back: the two
@@ -856,8 +875,15 @@ const preludeJS = `
   // arrives; queued tasks hold the settle (ADR 0004), so both land in the step.
   var ioWatching = new Map(); // observer → re-notify, while it observes anything
   var ioQueue = window.__unblinkQueueTask || function (fn) { return setTimeout(fn, 0); };
+  // A target without a box intersects nothing, as in a browser; one with a box
+  // lies at the viewport's corner, so it is in view, and a zero-area target
+  // that intersects has ratio 1 (the standard's rule).
   function ioEntry(t, on) {
-    return { isIntersecting: on, intersectionRatio: on ? 1 : 0, target: t, boundingClientRect: zeroRect(), intersectionRect: zeroRect(), rootBounds: zeroRect(), time: 0 };
+    var box = hasBox(t);
+    on = on && box;
+    return { isIntersecting: on, intersectionRatio: on ? 1 : 0, target: t,
+             boundingClientRect: box ? blockRect() : zeroRect(), intersectionRect: on ? blockRect() : zeroRect(),
+             rootBounds: viewRect(), time: typeof performance !== 'undefined' && performance.now ? performance.now() : 0 };
   }
   // The observer's options as a browser exposes them: hooks such as usehooks-ts'
   // useIntersectionObserver count an entry as visible only when
@@ -905,7 +931,8 @@ const preludeJS = `
   window.ResizeObserver = function (cb) {
     var self = this;
     this.observe = function (t) { queueMicrotask(function () {
-      cb([{ target: t, contentRect: zeroRect(), borderBoxSize: [{ inlineSize: 0, blockSize: 0 }], contentBoxSize: [{ inlineSize: 0, blockSize: 0 }] }], self);
+      var box = hasBox(t), size = [{ inlineSize: box ? 1280 : 0, blockSize: 0 }];
+      cb([{ target: t, contentRect: box ? blockRect() : zeroRect(), borderBoxSize: size, contentBoxSize: size, devicePixelContentBoxSize: size }], self);
     }); };
     this.unobserve = function () {}; this.disconnect = function () {};
   };
