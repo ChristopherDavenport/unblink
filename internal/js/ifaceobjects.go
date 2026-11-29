@@ -20,7 +20,7 @@ import (
 // navigator, …) are adopted by the prelude (see "host interface objects" in
 // prelude_api.go).
 
-// installCollections builds NodeList and HTMLCollection. Both prototypes inherit
+// installCollections builds NodeList, HTMLCollection and NamedNodeMap. Both prototypes inherit
 // Array.prototype: the engine's lists are arrays (static snapshots, as before),
 // and plenty of page code already leans on that, so the standard members
 // (item, namedItem, forEach, entries, …) are added in front of the array ones
@@ -61,6 +61,13 @@ func (b *bridge) installCollections() {
 	})
 	b.defineCtor("HTMLCollection", b.protoHTMLCollection)
 	b.setToStringTag(b.protoHTMLCollection, "HTMLCollection")
+
+	// NamedNodeMap is el.attributes (namedNodeMap). DOMPurify checks
+	// `el.attributes instanceof NamedNodeMap` to detect clobbering, and threw
+	// while the interface was missing.
+	b.protoNamedNodeMap = vm.NewObject()
+	b.defineCtor("NamedNodeMap", b.protoNamedNodeMap)
+	b.setToStringTag(b.protoNamedNodeMap, "NamedNodeMap")
 }
 
 // htmlCollection is nodeList for the members the standard types HTMLCollection

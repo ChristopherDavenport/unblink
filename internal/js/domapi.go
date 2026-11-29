@@ -297,6 +297,9 @@ func (b *bridge) namedNodeMap(n *html.Node) goja.Value {
 	}
 	vm := b.vm
 	target := vm.NewObject()
+	if b.protoNamedNodeMap != nil {
+		_ = target.SetPrototype(b.protoNamedNodeMap)
+	}
 	at := func(i int) goja.Value {
 		if i < 0 || i >= len(n.Attr) {
 			return nil

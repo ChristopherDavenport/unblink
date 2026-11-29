@@ -261,7 +261,7 @@ func TestComparePagesScoreAndUnblinkRun(t *testing.T) {
 	// The scorer is the one runPage uses: same tokens, same shingles.
 	want := tokenize("Heading\n" + words)
 	if got := p.Score("# Heading\n\n" + words + " [x](https://example.test/y)"); !got.Scored ||
-		got.Recall != shingleRecall(want, tokenize(stripMarkdown("# Heading\n\n"+words+" [x](https://example.test/y)"))) || got.Recall < 0.99 {
+		got.Recall != shingleRecall(want, tokenize(stripMarkdown("# Heading\n\n"+words+" [x](https://example.test/y)", ""))) || got.Recall < 0.99 {
 		t.Errorf("Score = %+v", got)
 	}
 	if got := p.Score("nothing relevant at all"); got.Recall != 0 || got.Precision != 0 {

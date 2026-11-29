@@ -29,9 +29,9 @@ import (
 //     are the tokens of one expression;
 //   - not across a boundary where either side is CJK or Thai text, which is
 //     written without spaces;
-//   - table cells are the exception to all of the below: touching cells are always
-//     separated, since a table the Markdown renderer declines is written cell
-//     after cell;
+//   - table cells and buttons are the exception to all of the below: touching
+//     cells are always separated, since a table the Markdown renderer declines
+//     is written cell after cell, and touching buttons are separate controls;
 //   - not digit-to-digit (a number rendered digit group by digit group), not
 //     before closing or after opening punctuation, and not after a lone letter
 //     (a drop cap, or a word animated letter by letter).
@@ -41,13 +41,20 @@ func SeparateInlineSiblings(root *html.Node) {
 	if root == nil {
 		return
 	}
-	separateInline(root)
+	separateInline(root, false)
 }
 
-func separateInline(n *html.Node) {
+// separateInline walks n's children. flattened is set below an inline element
+// or a heading, where the Markdown converter cannot nest a list and renames
+// ul/ol/li to span (html-to-markdown's LeafBlockAlternatives): there those are
+// inline siblings like any span, so `<a><span>Read more...</span><ul><li>ai</li>
+// <li>python</li></ul></a>` reads "Read more... ai python", not
+// "Read more...aipython".
+func separateInline(n *html.Node, flattened bool) {
 	if n.Type == html.ElementNode && sepOpaque(n) {
 		return
 	}
+	childFlattened := flattened || (n.Type == html.ElementNode && flattensLists(n))
 	var prev *html.Node // previous element sibling carrying text, with no text node since
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		switch c.Type {
@@ -60,8 +67,8 @@ func separateInline(n *html.Node) {
 		default:
 			continue
 		}
-		separateInline(c)
-		if !sepInline(c) {
+		separateInline(c, childFlattened)
+		if !sepInline(c) && (!childFlattened || !isList(c)) {
 			prev = nil
 			continue
 		}
@@ -71,8 +78,10 @@ func separateInline(n *html.Node) {
 		}
 		if prev != nil {
 			last, _ := lastTextRune(prev)
-			// Table cells are always separate pieces, whatever they hold.
-			cells := isCell(prev) && isCell(c)
+			// Table cells are always separate pieces, whatever they hold, and
+			// so are buttons: a control is never one digit group of a number
+			// ("19.1.9" and "19.1.10" on two version-bar buttons).
+			cells := isCell(prev) && isCell(c) || isButton(prev) && isButton(c)
 			if cells || (needsSpace(last, first) && !loneLetter(prev)) {
 				n.InsertBefore(&html.Node{Type: html.TextNode, Data: " "}, c)
 			}
@@ -145,6 +154,27 @@ func sepInline(n *html.Node) bool {
 		return true
 	}
 	return strings.Contains(n.Data, "-") // custom elements are inline unless styled
+}
+
+// flattensLists: the converter's inline elements and leaf blocks, inside which
+// it renders a list as spans.
+func flattensLists(n *html.Node) bool {
+	if n.Namespace != "" {
+		return false
+	}
+	switch n.Data {
+	case "a", "span", "code", "b", "strong", "i", "em", "h1", "h2", "h3", "h4", "h5", "h6", "pre":
+		return true
+	}
+	return false
+}
+
+func isList(n *html.Node) bool {
+	return n.Namespace == "" && (n.Data == "ul" || n.Data == "ol" || n.Data == "li")
+}
+
+func isButton(n *html.Node) bool {
+	return n.Namespace == "" && n.Data == "button"
 }
 
 func isCell(n *html.Node) bool {

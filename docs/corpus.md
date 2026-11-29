@@ -216,6 +216,9 @@ Three further sections follow the per-page list:
   site.
 - **manifest labels vs. captures** — see "Adding a page".
 
+Which pages still fall short, why, and what was ruled out is kept in
+[corpus-gaps.md](corpus-gaps.md); update it after a run.
+
 A lettered bucket is a lead, not a finding: it records that a diagnostic was
 present on a page that scored low, not that it caused the miss. Confirm before
 filing. To dig into one page, read its entry in `corpus/last-run.json`

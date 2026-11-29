@@ -113,3 +113,23 @@ func TestCollectionsHaveInterfaces(t *testing.T) {
 		{"spread", "[...document.querySelectorAll('li')].length + Array.from(document.getElementById('u').children).length", "4"},
 	})
 }
+
+// Workers are a non-goal, so Worker and SharedWorker are undefined, and a page
+// that feature-detects or guards construction takes its main-thread path
+// (hackerweb: try { new Worker } catch { XHR }) instead of waiting on an
+// inert stub that never answers.
+func TestWorkerIsAbsent(t *testing.T) {
+	tr := &stubTransport{routes: map[string]string{"/news": "stories"}}
+	out := renderWith(t, `<html><body><div id="out">x</div><script>
+	  var o = [typeof Worker, typeof SharedWorker, 'Worker' in window];
+	  var w;
+	  try { w = new Worker('/hn-worker.js'); } catch (e) { o.push(e.name); }
+	  function show(s) { o.push(s); document.getElementById('out').textContent = o.join(','); }
+	  if (w) { w.onmessage = function (e) { show(e.data); }; w.postMessage('news'); }
+	  else fetch('/news').then(function (r) { return r.text(); }).then(show);
+	</script></body></html>`, tr)
+	if !strings.Contains(out, `<div id="out">undefined,undefined,false,ReferenceError,stories</div>`) {
+		i := strings.Index(out, `<div id="out">`)
+		t.Errorf("got %s", out[i:min(len(out), i+120)])
+	}
+}

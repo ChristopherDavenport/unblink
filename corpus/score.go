@@ -22,17 +22,44 @@ var (
 
 // stripMarkdown removes what the tool's output adds that a browser's innerText
 // never shows, so it neither costs recall nor counts as junk: link and image
-// targets, bare URLs, unblink's image placeholders (alt text included —
-// innerText has no alt text either) and ordered-list numbers (CSS markers, not
-// text). Remaining syntax characters are punctuation and fall out in tokenize.
-// It runs on a tool's output only, never on the oracle. For output that does
-// not escape a literal number at the start of a line (another tool's plain
-// text), that number is dropped too, which can only cost that tool recall.
-func stripMarkdown(md string) string {
+// targets, bare URLs the page does not display, unblink's image placeholders
+// (alt text included — innerText has no alt text either) and ordered-list
+// numbers (CSS markers, not text). Remaining syntax characters are punctuation
+// and fall out in tokenize. It runs on a tool's output only, never on the
+// oracle. For output that does not escape a literal number at the start of a
+// line (another tool's plain text), that number is dropped too, which can only
+// cost that tool recall.
+//
+// shown is the page's visible text (shownText over the oracle's body). A bare
+// URL whose words appear in it is content: a link whose text is its own URL
+// (hn.algolia's story domains, GitHub's repository homepage), which the
+// browser displays. Dropping it cost shingles no tool could recover. A URL the
+// page never shows is still dropped, and an empty shown drops them all.
+func stripMarkdown(md string, shown shownText) string {
 	md = imagePlaceholder.ReplaceAllString(md, " ")
 	md = mdLinkTarget.ReplaceAllString(md, "] ")
 	md = olMarker.ReplaceAllString(md, " ")
-	return bareURL.ReplaceAllString(md, " ")
+	return bareURL.ReplaceAllStringFunc(md, func(u string) string {
+		if shown.has(tokenize(u)) {
+			return u
+		}
+		return " "
+	})
+}
+
+// shownText is a page's visible tokens, space-joined and space-padded, for
+// asking whether a run of tokens appears in it.
+type shownText string
+
+func newShownText(toks []string) shownText {
+	if len(toks) == 0 {
+		return ""
+	}
+	return shownText(" " + strings.Join(toks, " ") + " ")
+}
+
+func (s shownText) has(run []string) bool {
+	return s != "" && len(run) > 0 && strings.Contains(string(s), " "+strings.Join(run, " ")+" ")
 }
 
 // tokenize lower-cases s and splits it into word tokens on anything that is not

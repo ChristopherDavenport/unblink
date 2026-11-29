@@ -54,8 +54,16 @@ var analyticsHostRE = regexp.MustCompile(`(^|\.)(` +
 	`segment\.(io|com)|sentry\.io|plausible\.io|hotjar\.(com|io)|clarity\.ms|newrelic\.com|nr-data\.net|` +
 	`datadoghq\.com|cloudflareinsights\.com|facebook\.net|connect\.facebook\.com|analytics\.twitter\.com|` +
 	`bat\.bing\.com|mixpanel\.com|amplitude\.com|heapanalytics\.com|fullstory\.com|optimizely\.com|` +
-	`quantserve\.com|permutive\.(com|app)|parsely\.com|comscore\.com|telemetry\.algolia\.com|insights\.algolia\.io` +
+	`quantserve\.com|permutive\.(com|app)|parsely\.com|comscore\.com|telemetry\.algolia\.com|insights\.algolia\.io|` +
+	// Error reporters: what they receive is the page's crash report, so a lost
+	// one is a symptom of an engine error, never the cause of a low score.
+	`trackjs\.com|bugsnag\.com|rollbar\.com|raygun\.io|honeybadger\.io` +
 	`)$`)
+
+// analyticsPathRE matches measurement endpoints on hosts that also serve
+// content: Google Analytics 4's fallback collector and Google's ad
+// conversion paths on www.google.com, which a page's data never comes from.
+var analyticsPathRE = regexp.MustCompile(`^(www\.)?google\.com/(g/collect|ccm/collect|pagead/)`)
 
 var (
 	scriptExtRE = regexp.MustCompile(`(?i)\.(m?js|cjs)$`)
@@ -67,10 +75,16 @@ var (
 
 // missKind classifies a request replay could not answer.
 func missKind(req *http.Request) string {
-	if analyticsHostRE.MatchString(strings.ToLower(req.URL.Hostname())) {
+	host := strings.ToLower(req.URL.Hostname())
+	if analyticsHostRE.MatchString(host) || analyticsPathRE.MatchString(host+req.URL.Path) {
 		return kindAnalytics
 	}
 	p := path.Base(req.URL.Path)
+	if strings.EqualFold(p, "opensearch.xml") {
+		// The <link rel=search> description document: Chromium fetches it for
+		// its own search-engine list, and no page renders from it.
+		return kindManifest
+	}
 	switch strings.ToLower(req.Header.Get("Sec-Fetch-Dest")) {
 	case "script", "worker", "sharedworker", "serviceworker":
 		return kindScript

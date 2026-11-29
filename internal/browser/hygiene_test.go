@@ -157,9 +157,10 @@ func TestSessionStoragePersists(t *testing.T) {
 	}
 }
 
-// The benign globals must not throw and must behave sanely: structuredClone
-// really clones, WebSocket reports error->close instead of crashing, Worker
-// constructs, document.write appends, and fragment navigation fires hashchange.
+// The benign globals behave sanely: structuredClone really clones, WebSocket
+// reports error->close instead of crashing, Worker is absent (Workers are a
+// non-goal, so construction throws and a page takes its fallback),
+// document.write appends, and fragment navigation fires hashchange.
 func TestBenignGlobals(t *testing.T) {
 	srv := serveDynamicHTML(t, func(*http.Request) string {
 		return `<html><body><p id="out"></p><script>
@@ -193,7 +194,7 @@ func TestBenignGlobals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"clone:true", "worker:ok", "ws-close:1006", "hash:#section", "written-content"} {
+	for _, want := range []string{"clone:true", "worker:threw", "ws-close:1006", "hash:#section", "written-content"} {
 		if !strings.Contains(r.Markdown, want) {
 			t.Errorf("markdown missing %q:\n%s\njs_errors: %v", want, r.Markdown, r.JSErrors)
 		}

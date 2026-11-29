@@ -183,6 +183,7 @@ func (b *bridge) installPrototypes() {
 func (b *bridge) connect(n *html.Node) {
 	b.upgradeTree(n)
 	b.loadInsertedScript(n)
+	b.loadInsertedStylesheet(n)
 }
 
 // defineCtor registers a native constructor global whose .prototype is proto.
@@ -399,7 +400,10 @@ func (b *bridge) installNodeProto() {
 	})
 	b.protoMethod(p, "cloneNode", func(n *html.Node, call goja.FunctionCall) goja.Value {
 		deep := call.Argument(0).ToBoolean()
-		return b.wrap(b.cloneTree(n, deep))
+		if b.inTemplateContent(n) {
+			return b.wrap(b.cloneTree(n, deep)) // inert: no browsing context, no upgrade
+		}
+		return b.wrap(b.cloneUpgraded(n, deep))
 	})
 	b.protoMethod(p, "contains", func(n *html.Node, call goja.FunctionCall) goja.Value {
 		other := b.unwrap(call.Argument(0))
@@ -577,6 +581,26 @@ func (b *bridge) installElementProto() {
 	})
 	b.protoMethod(p, "hasAttribute", func(n *html.Node, call goja.FunctionCall) goja.Value {
 		return vm.ToValue(hasAttr(n, call.Argument(0).String()))
+	})
+	// The namespaced forms (attrns.go). Ember's renderer sets SVG icons'
+	// xlink:href through setAttributeNS; without it the first render threw.
+	b.protoMethod(p, "getAttributeNS", func(n *html.Node, call goja.FunctionCall) goja.Value {
+		i := attrIndexNS(n, nsArg(call.Argument(0)), call.Argument(1).String())
+		if i < 0 {
+			return goja.Null()
+		}
+		return vm.ToValue(n.Attr[i].Val)
+	})
+	b.protoMethod(p, "hasAttributeNS", func(n *html.Node, call goja.FunctionCall) goja.Value {
+		return vm.ToValue(attrIndexNS(n, nsArg(call.Argument(0)), call.Argument(1).String()) >= 0)
+	})
+	b.protoMethod(p, "setAttributeNS", func(n *html.Node, call goja.FunctionCall) goja.Value {
+		b.setAttrNS(n, nsArg(call.Argument(0)), call.Argument(1).String(), call.Argument(2).String())
+		return goja.Undefined()
+	})
+	b.protoMethod(p, "removeAttributeNS", func(n *html.Node, call goja.FunctionCall) goja.Value {
+		b.removeAttrNS(n, nsArg(call.Argument(0)), call.Argument(1).String())
+		return goja.Undefined()
 	})
 	b.protoMethod(p, "hasAttributes", func(n *html.Node, _ goja.FunctionCall) goja.Value {
 		return vm.ToValue(len(n.Attr) > 0)
@@ -838,24 +862,22 @@ func (b *bridge) viewportRect() goja.Value {
 	return o
 }
 
-// installGeometry adds the read-only geometry surface to Element/HTMLElement.
-// Every value is a constant (zeros / null) — documented as fake — except on the
-// viewport root (<html>/<body>, see isViewportRoot), which reports the constant
-// 1280x720 viewport.
+// installGeometry adds the read-only geometry surface to Element/HTMLElement,
+// over the nominal model (geometry.go, ADR 0024): <html>/<body> are the
+// constant 1280x720 viewport, any other element that would be rendered is a
+// viewport-wide block of no height, and one that would not has an empty box.
+// Offsets are zero.
 func (b *bridge) installGeometry() {
 	vm := b.vm
 	el := b.protoElement
 	he := b.protoHTMLElement
 
 	b.protoMethod(el, "getBoundingClientRect", func(n *html.Node, _ goja.FunctionCall) goja.Value {
-		if b.isViewportRoot(n) {
-			return b.viewportRect()
-		}
-		return b.zeroRect()
+		return b.rectFor(n)
 	})
 	b.protoMethod(el, "getClientRects", func(n *html.Node, _ goja.FunctionCall) goja.Value {
-		if b.isViewportRoot(n) {
-			return vm.NewArray(b.viewportRect())
+		if b.isViewportRoot(n) || b.hasBox(n) {
+			return vm.NewArray(b.rectFor(n))
 		}
 		return vm.NewArray()
 	})
@@ -865,21 +887,33 @@ func (b *bridge) installGeometry() {
 	}
 	b.installElementScroll(el, he)
 
-	for name, dim := range map[string]int{
-		"offsetWidth": viewportWidth, "offsetHeight": viewportHeight,
-		"clientWidth": viewportWidth, "clientHeight": viewportHeight,
-		"scrollWidth": viewportWidth, "scrollHeight": viewportHeight,
-		"offsetTop": 0, "offsetLeft": 0, "clientTop": 0, "clientLeft": 0,
+	// {root, other rendered element}; an element without a box reads 0.
+	for name, dim := range map[string][2]int{
+		"offsetWidth": {viewportWidth, viewportWidth}, "offsetHeight": {viewportHeight, nominalBoxHeight},
+		"clientWidth": {viewportWidth, viewportWidth}, "clientHeight": {viewportHeight, nominalBoxHeight},
+		"scrollWidth": {viewportWidth, viewportWidth}, "scrollHeight": {viewportHeight, nominalBoxHeight},
+		"offsetTop": {}, "offsetLeft": {}, "clientTop": {}, "clientLeft": {},
 	} {
 		dim := dim
 		b.protoGetter(he, name, func(n *html.Node) goja.Value {
-			if dim != 0 && b.isViewportRoot(n) {
-				return vm.ToValue(dim)
+			switch {
+			case b.isViewportRoot(n):
+				return vm.ToValue(dim[0])
+			case b.hasBox(n):
+				return vm.ToValue(dim[1])
 			}
 			return vm.ToValue(0)
 		})
 	}
-	b.protoGetter(he, "offsetParent", func(_ *html.Node) goja.Value { return goja.Null() })
+	// The body is every rendered element's offsetParent, as for an element
+	// with no positioned ancestor; <html>, <body> and an element without a box
+	// have none.
+	b.protoGetter(he, "offsetParent", func(n *html.Node) goja.Value {
+		if b.isViewportRoot(n) || !b.hasBox(n) {
+			return goja.Null()
+		}
+		return b.wrap(findTag(b.doc, "body"))
+	})
 }
 
 // --- CharacterData.prototype: Text/Comment members ---

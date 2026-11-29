@@ -83,6 +83,7 @@ type bridge struct {
 	scriptOrdinal         map[*html.Node]int // classic script → its document position (runDocumentScripts)
 	protoNodeList         *goja.Object       // see installCollections
 	protoHTMLCollection   *goja.Object
+	protoNamedNodeMap     *goja.Object // el.attributes; see installCollections
 	protoRadioNodeList    *goja.Object // see installFormNamedAccess
 	protoFormControls     *goja.Object
 	namedScopeFn          goja.Callable           // prelude helper behind namedScope
@@ -179,11 +180,17 @@ type bridge struct {
 	shadowRoots          map[*html.Node]*goja.Object // host → ShadowRoot object (whose backing node is a detached DocumentNode)
 	shadowHostOf         map[*html.Node]*html.Node   // shadow-root backing node → host (reverse, for connectivity/retargeting)
 	templateContentCache map[*html.Node]*goja.Object
+	handleEventInvoker   goja.Callable // see objectListener
 	// readyState is document.readyState: "loading" while the parser-inserted
 	// classic scripts run, "interactive" from then until DOMContentLoaded has been
 	// dispatched, "complete" before load. Empty (a bridge that hosts no page
 	// load: an extension background) reads as "complete". See setReadyState.
-	readyState     string
+	readyState string
+	// loadDelay counts the script-inserted scripts and stylesheets still being
+	// loaded that delay the window load event; loadWaiting is set when
+	// fireLifecycle reached load while some were. See delayLoad.
+	loadDelay      int
+	loadWaiting    bool
 	attrMapCache   map[*html.Node]*goja.Object            // el.attributes (live NamedNodeMap)
 	attrNodeCache  map[*html.Node]map[string]*goja.Object // stable Attr objects
 	indexedIterFn  goja.Value                             // shared @@iterator for index/length collections
@@ -253,6 +260,10 @@ type bridge struct {
 	// window). A persistent live Context polls it to detect "network idle" since a
 	// Start()ed loop's jobCount never reaches zero. Written/read on the loop goroutine.
 	pending atomic.Int32
+	// clockSkew is how far the settle has advanced the page's clock past real
+	// time, in nanoseconds (virtual time: see installClock and the timer
+	// wrapper's fastForward). Read by the runtime's time source.
+	clockSkew atomic.Int64
 
 	// netCount is the countingTransport installed over the caller's Transport (nil
 	// when the render has no network); render diagnostics read its totals.
@@ -591,11 +602,31 @@ func (b *bridge) getterValue(fn func() goja.Value) goja.Value {
 	return b.vm.ToValue(func(goja.FunctionCall) goja.Value { return fn() })
 }
 
+// defineGetter and defineProp define an accessor page code can redefine, as it
+// can a WebIDL attribute in a browser (they live on the interface prototype
+// there, and are configurable). Pages do: dw.com's app runs
+// `document.__defineGetter__("referrer", …)`, and consent managers wrap
+// document.cookie with Object.defineProperty. A non-configurable property
+// threw "Cannot redefine property", which an error boundary turned into an
+// empty page. Redefining one changes what page code reads, never the engine's
+// own state: the cookie jar's rules sit behind the Go setter.
 func (b *bridge) defineGetter(o *goja.Object, name string, get func() goja.Value) {
-	_ = o.DefineAccessorProperty(name, b.getterValue(get), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	_ = o.DefineAccessorProperty(name, b.getterValue(get), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
 func (b *bridge) defineProp(o *goja.Object, name string, get func() goja.Value, set func(goja.Value)) {
+	b.defineAccessor(o, name, get, set, goja.FLAG_TRUE)
+}
+
+// defineUnforgeable is defineProp for a [LegacyUnforgeable] attribute
+// (document.location, location.href), which stays non-configurable: an
+// assignment to it must keep reaching navigate, so a cross-document
+// navigation is always reported.
+func (b *bridge) defineUnforgeable(o *goja.Object, name string, get func() goja.Value, set func(goja.Value)) {
+	b.defineAccessor(o, name, get, set, goja.FLAG_FALSE)
+}
+
+func (b *bridge) defineAccessor(o *goja.Object, name string, get func() goja.Value, set func(goja.Value), configurable goja.Flag) {
 	var setter goja.Value
 	if set != nil {
 		setter = b.vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -603,7 +634,7 @@ func (b *bridge) defineProp(o *goja.Object, name string, get func() goja.Value, 
 			return goja.Undefined()
 		})
 	}
-	_ = o.DefineAccessorProperty(name, b.getterValue(get), setter, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	_ = o.DefineAccessorProperty(name, b.getterValue(get), setter, configurable, goja.FLAG_TRUE)
 }
 
 // --- document ---
@@ -668,7 +699,7 @@ func (b *bridge) documentObject() *goja.Object {
 	b.defineGetter(d, "documentURI", docURL)
 	// document.location aliases window.location; assignment navigates, like the
 	// location.href accessor.
-	b.defineProp(d, "location",
+	b.defineUnforgeable(d, "location",
 		func() goja.Value { return b.locationObjValue() },
 		func(v goja.Value) { b.navigate(v.String()) })
 	b.defineGetter(d, "referrer", func() goja.Value { return vm.ToValue("") })
@@ -691,8 +722,10 @@ func (b *bridge) documentObject() *goja.Object {
 	b.defineGetter(d, "compatMode", func() goja.Value { return vm.ToValue("CSS1Compat") })
 	b.defineGetter(d, "contentType", func() goja.Value { return vm.ToValue("text/html") })
 	b.defineGetter(d, "currentScript", func() goja.Value { return b.wrap(b.currentScript) })
-	// getElementsByName matches the name attribute with a manual walk (not a
-	// cascadia selector, so arbitrary name values need no escaping).
+	// The query methods search the document they are called on (docThis), not
+	// always the live one. getElementsByName matches the name attribute with a
+	// manual walk (not a cascadia selector, so arbitrary name values need no
+	// escaping).
 	_ = d.Set("getElementsByName", func(call goja.FunctionCall) goja.Value {
 		name := call.Argument(0).String()
 		var out []*html.Node
@@ -705,24 +738,24 @@ func (b *bridge) documentObject() *goja.Object {
 				walk(c)
 			}
 		}
-		walk(b.doc)
+		walk(b.docThis(call))
 		return b.nodeList(out)
 	})
 
 	_ = d.Set("getElementById", func(call goja.FunctionCall) goja.Value {
-		return b.wrap(findByID(b.doc, call.Argument(0).String()))
+		return b.wrap(findByID(b.docThis(call), call.Argument(0).String()))
 	})
 	_ = d.Set("querySelector", func(call goja.FunctionCall) goja.Value {
-		return b.wrap(b.pageQuery(b.doc, call.Argument(0).String()))
+		return b.wrap(b.pageQuery(b.docThis(call), call.Argument(0).String()))
 	})
 	_ = d.Set("querySelectorAll", func(call goja.FunctionCall) goja.Value {
-		return b.nodeList(b.pageQueryAll(b.doc, call.Argument(0).String()))
+		return b.nodeList(b.pageQueryAll(b.docThis(call), call.Argument(0).String()))
 	})
 	_ = d.Set("getElementsByTagName", func(call goja.FunctionCall) goja.Value {
-		return b.htmlCollection(queryAll(b.doc, call.Argument(0).String()))
+		return b.htmlCollection(queryAll(b.docThis(call), call.Argument(0).String()))
 	})
 	_ = d.Set("getElementsByClassName", func(call goja.FunctionCall) goja.Value {
-		return b.htmlCollection(queryAll(b.doc, "."+call.Argument(0).String()))
+		return b.htmlCollection(queryAll(b.docThis(call), "."+call.Argument(0).String()))
 	})
 	b.defineGetter(d, "forms", func() goja.Value { return b.namedCollection(queryAll(b.doc, "form")) })
 	// The other document-wide element collections. scripts is how a loader finds
@@ -751,7 +784,7 @@ func (b *bridge) documentObject() *goja.Object {
 		if src == nil {
 			return goja.Null()
 		}
-		return b.wrap(b.cloneTree(src, call.Argument(1).ToBoolean()))
+		return b.wrap(b.cloneUpgraded(src, call.Argument(1).ToBoolean()))
 	})
 	_ = d.Set("adoptNode", func(call goja.FunctionCall) goja.Value { return call.Argument(0) })
 	_ = d.Set("createDocumentFragment", func(goja.FunctionCall) goja.Value {
@@ -949,6 +982,8 @@ func (b *bridge) classListFor(n *html.Node) *goja.Object {
 // (startModulePreload). Nothing else — no stylesheet is loaded, no prefetch or
 // preconnect is made — so those report false and feature-detecting code (Vite's
 // and Qwik's preload helpers) takes the branch that matches what will happen.
+// An inserted stylesheet link still fires load (loadInsertedStylesheet), since
+// those helpers await it.
 var relSupported = map[string]bool{"modulepreload": true, "preload": true}
 
 // tokenListFor returns the cached, live DOMTokenList reflecting n's `attr`
@@ -1461,4 +1496,17 @@ func setInnerHTML(n *html.Node, markup string) {
 	for _, c := range frag {
 		n.AppendChild(c)
 	}
+}
+
+// docThis is the document a document-level method was called on. The live
+// document's methods are its own properties, and code borrows them for another
+// document: DOMPurify takes `getElementsByTagName` from document and calls it
+// on its DOMParser document to find the body it sanitises. Searching the live
+// tree instead made it sanitise the page itself (Swagger UI lost its form) and
+// return the page's body as each "sanitised" description.
+func (b *bridge) docThis(call goja.FunctionCall) *html.Node {
+	if n := b.nodeOf(call.This); n != nil && n.Type == html.DocumentNode {
+		return n
+	}
+	return b.doc
 }

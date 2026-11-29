@@ -1045,9 +1045,12 @@ above are historical milestones): `read`, `browse`, `links`, `forms`, `find`,
 run (see the tool-exposure entry above).
 
 Permanent JS non-goals (still no layout engine): a real layout/geometry engine,
-canvas/WebGL, Workers/WebSocket/IndexedDB. **Element** geometry and CSSOM are
-**honest constant stubs** — `getBoundingClientRect`/`offset*`/`getComputedStyle`
-return zeros/empty so framework probes don't crash; no pixels are ever computed.
+canvas/WebGL, Workers/WebSocket/IndexedDB. **Element** geometry is a declared
+*nominal* model (ADR 0024, 2026-11-28; it replaced all-zero stubs, which told
+page code every element was hidden): every rendered element is a viewport-wide
+box of no height, a non-rendered one is empty, and every geometry API and
+observer gives that one answer. `getComputedStyle` is empty. No pixels are ever
+computed.
 The **viewport environment**, by contrast, is now a truthful constant (Phase 21):
 `window.innerWidth`/`screen`/`devicePixelRatio` report a fixed 1280×720@1x desktop
 and `matchMedia` genuinely evaluates queries against it, so responsive code takes

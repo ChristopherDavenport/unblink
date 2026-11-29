@@ -94,7 +94,7 @@ func New(b *browser.Browser, cfg Config) *Server {
 		slog.Warn("search needs a provider (--search-provider) but none is configured; not registered")
 	}
 	s := &Server{
-		mcp:        mcp.NewServer(&mcp.Implementation{Name: "unblink", Version: version}, nil),
+		mcp:        mcp.NewServer(&mcp.Implementation{Name: "unblink", Version: version}, &mcp.ServerOptions{Instructions: serverInstructions}),
 		browser:    b,
 		safeOutput: cfg.SafeOutput,
 		enabled:    enabled,
@@ -433,3 +433,14 @@ func (s *Server) Run(ctx context.Context) error {
 func (s *Server) Connect(ctx context.Context, t mcp.Transport) (*mcp.ServerSession, error) {
 	return s.mcp.Connect(ctx, t, nil)
 }
+
+// serverInstructions tells a client what unblink is, so it does not take the
+// output for a full browser's: an agent sees this once, at initialisation.
+// Keep it to what changes how a result should be read.
+const serverInstructions = "unblink fetches web pages, runs their JavaScript in its own engine (not Chromium) " +
+	"and returns Markdown. It has no layout engine. Page scripts see a 1280x720 viewport in which every " +
+	"rendered element is a viewport-wide box of no height. Timers due after the snapshot are run early in " +
+	"virtual time: the page's clock is moved forward first, so no callback runs early by the page's own " +
+	"clock. Workers, WebSocket, canvas drawing and WebAssembly are not available. Content a page positions " +
+	"or sizes from layout may therefore be missing or differ from what a browser shows; a read's js_errors " +
+	"and render_discarded say when the page's own scripts failed."

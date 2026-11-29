@@ -108,3 +108,38 @@ func (b *bridge) outerHTMLOf(n *html.Node) (out string) {
 	b.withTemplateContents(n, func() { out = outerHTML(n) })
 	return out
 }
+
+// cloneUpgraded clones n for the page's document and upgrades the defined
+// custom elements in the copy before returning it, as the clone steps'
+// custom-element reactions do. Lit clones a template with importNode, then
+// sets `.model=${…}` on the copies before inserting them; a copy that was not
+// yet upgraded took the value as a plain own property, which the element's
+// upgrade then stashed away, and its connectedCallback read undefined
+// (caniuse's usage panel). The copy is detached, so connectedCallback waits
+// for its insertion.
+func (b *bridge) cloneUpgraded(n *html.Node, deep bool) *html.Node {
+	c := b.cloneTree(n, deep)
+	b.scan(c)
+	return c
+}
+
+// inTemplateContent reports whether n lies in a <template>'s content, whose
+// document has no browsing context: a clone made there is not upgraded.
+func (b *bridge) inTemplateContent(n *html.Node) bool {
+	if len(b.customElements) == 0 || len(b.templateContentCache) == 0 {
+		return false
+	}
+	root := n
+	for root.Parent != nil {
+		root = root.Parent
+	}
+	if root == b.doc || root.Type != html.DocumentNode {
+		return false
+	}
+	for _, o := range b.templateContentCache {
+		if b.unwrap(o) == root {
+			return true
+		}
+	}
+	return false
+}

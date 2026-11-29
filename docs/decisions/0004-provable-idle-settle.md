@@ -191,3 +191,56 @@ Known cost: a guard such as `setTimeout(reject, 5000)` was already pulled in to
 the request holds the fast-forward; if it is something the engine will never
 deliver (a custom element that is never defined), the guard fires sooner than a
 browser's would. That was true before, 600 ms earlier than the budget.
+
+## Amendment (2026-11-28): fast-forward is virtual time
+
+Running a pulled-in timer when the page is quiet ran it before its delay had
+passed on the page's own clock: a callback scheduled for 7 s could read
+`Date.now()` 100 ms after it was armed. That is a browser telling the page
+something false about time, and any page that measures its own timers can see
+it.
+
+The fast-forward now works like headless Chromium's virtual-time budget. Before
+it runs a pulled-in timer, the page's clock (`Date`, `performance.now()`, event
+timestamps, everything that reads the runtime's time source) is moved forward to
+the instant the timer was due. Every timer that was not pulled in but is due by
+that instant runs first, once, in due order, one task each so microtasks drain
+between them as between any two timers. No callback runs before its due time on
+the page's clock. Some run later than a browser would run them, which timers are
+always allowed to do. The clock jumps; it does not step from one due time to the
+next. Stepping was tried first: a 100 ms interval then ticked once per period on
+the way to the pulled-in timer, and the corpus spent ten times as many
+fast-forwards (167 → 1,085) and 12 s more settling (govuk-radios 0.14 → 3.3 s).
+
+The page's clock therefore runs ahead of the wall clock by the time skipped,
+bounded by the pull-in rules above (a step is at most 30 s, and there are at
+most four rounds). The engine records the skew on the bridge (`clockSkew`,
+applied by `installClock`). The timer clamp's deadlines are instants on the
+page's clock, so they move by the same amount, and the real render budget does
+not move. Network, cookies and the settle's own timing use the wall clock.
+
+Measured on the corpus, same captures: no page's recall moved.
+
+## Amendment (2026-11-28): timers inside the budget are pulled in too
+
+Only a timer that would outlast the clamp deadline (the budget less 600 ms,
+about 4.4 s) was pulled in. A timer between the 60 ms quiet window and that
+deadline was neither waited for nor run, so content behind a 7 s timer reached
+the snapshot and content behind a 2 s one did not. htmx's lazy-load demo answers
+its request from a fake server after `setTimeout(…, 2000)`. It scored 0.804, and
+0.990 with a 2 s budget, because the timer then outlasted the deadline.
+
+A one-shot timer of 50 ms or more inside the budget is now pulled in at its own
+delay (`minPullDelay`), under the same bounds as every pull-in: never over 30 s,
+three times per callback, four deep, four rounds. Fast-forward runs it in virtual
+time, so the page sees its full delay. That is what makes running it early
+honest. Without virtual time this change would have made more callbacks
+observably early.
+
+Measured on the corpus, same captures: `htmx-lazy-load` 0.804 → 0.990 and
+`dw-persian` 0.554 → 0.842, now stable (its consent script's 100 ms retry now
+runs). No page fell. Total read time rose 2% (127.7 → 130.1 s), the median
+read 303 → 367 ms, the 90th percentile 3.54 → 3.47 s, and fast-forwards
+179 → 745. Requests rose 7,548 → 7,570; the new ones are almost all analytics
+beacons whose `gtag` timers now run, which a browser sends as well. A
+self-re-arming poll still runs at most three times.

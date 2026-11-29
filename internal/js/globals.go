@@ -2,8 +2,10 @@ package js
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/dop251/goja"
 )
@@ -37,6 +39,22 @@ func (b *bridge) installGlobals(win *goja.Object) {
 	_ = vm.Set("__unblinkReportUncaught", func(call goja.FunctionCall) goja.Value {
 		b.reportThrown(call.Argument(0))
 		return goja.Undefined()
+	})
+
+	// Virtual time for the prelude's timer wrapper (consumed and deleted by it):
+	// before the settle runs a timer ahead of its delay, the page's clock is
+	// moved to the instant the timer was due.
+	_ = vm.Set("__unblinkAdvanceClock", func(call goja.FunctionCall) goja.Value {
+		if ms := call.Argument(0).ToFloat(); ms > 0 && !math.IsInf(ms, 0) {
+			b.advanceClock(time.Duration(ms * float64(time.Millisecond)))
+		}
+		return goja.Undefined()
+	})
+
+	// The nominal-geometry test for the prelude's observers (consumed and
+	// deleted by it): whether an element would generate a box (geometry.go).
+	_ = vm.Set("__unblinkHasBox", func(call goja.FunctionCall) goja.Value {
+		return vm.ToValue(b.hasBox(b.unwrap(call.Argument(0))))
 	})
 
 	// The prelude's timer wrapper registers its live-timer audit here (consumed
@@ -114,7 +132,7 @@ func (b *bridge) installGlobals(win *goja.Object) {
 	// href is an accessor (not a data property) so `location.href = "..."` routes
 	// through navigate() and is recorded as a pending cross-document navigation, the
 	// same as assign/replace. The getter mirrors the current location string.
-	b.defineProp(loc, "href",
+	b.defineUnforgeable(loc, "href",
 		func() goja.Value {
 			if b.currentURL == nil {
 				return vm.ToValue("")
@@ -379,8 +397,9 @@ const preludeJS = `
       budgetEnd = (typeof window.__unblinkTimerBudgetEndMs === 'number') ? window.__unblinkTimerBudgetEndMs : deadline;
     });
     var lateClamps = 32;
-    // clamped tracks one-shot timers whose delay was pulled in because it
-    // exceeded the budget: id -> the instant it was originally due. The settle
+    // clamped tracks one-shot timers that were pulled in (a delay past the
+    // deadline, or one of minPullDelay or more inside it): id -> the instant
+    // it was originally due. The settle
     // poll holds open while any remain unfired, so a clamped timer's deferred
     // content lands before the snapshot, and once the page is otherwise quiet
     // it runs them early in due order (fastForward) instead of waiting out the
@@ -404,6 +423,8 @@ const preludeJS = `
     var pulls = (typeof WeakMap === 'function') ? new WeakMap() : null;
     var pullDepth = 0, maxPullDepth = 4, pullsPerCallback = 3;
     var pullRounds = 0, maxPullRounds = 4, maxPullDelay = 30000;
+    // A shorter delay fires within the settle's quiet window (60 ms) anyway.
+    var minPullDelay = 50;
     function mayPull(fn, ms) {
       if (ms > maxPullDelay || pullRounds >= maxPullRounds || pullDepth >= maxPullDepth) return false;
       if (!pulls || typeof fn !== 'function') return true;
@@ -418,6 +439,8 @@ const preludeJS = `
     // the event loop.
     var reportUncaught = window.__unblinkReportUncaught;
     delete window.__unblinkReportUncaught;
+    var advanceClock = window.__unblinkAdvanceClock;
+    delete window.__unblinkAdvanceClock;
     function run(cb, args) {
       if (!reportUncaught) { cb.apply(undefined, args); return; }
       try { cb.apply(undefined, args); } catch (e) { reportUncaught(e); }
@@ -503,6 +526,12 @@ const preludeJS = `
         var now = realNow(), remaining = deadline - now;
         if (remaining > 0) {
           if (ms > remaining && mayPull(fn, ms)) { clamped[id] = now + ms; ms = remaining; depth = pullDepth + 1; }
+          // A delay inside the budget but longer than the settle's quiet
+          // window would neither be waited for nor fire before the snapshot:
+          // content behind a 2 s timer (a demo's fake server, a splash) was
+          // lost while content behind a 7 s one was kept. It is pulled in at
+          // its own delay, under the same bounds, and runs in virtual time.
+          else if (ms >= minPullDelay && mayPull(fn, ms)) { clamped[id] = now + ms; depth = pullDepth + 1; }
         } else if (ms > budgetEnd - now && lateClamps > 0 && mayPull(fn, ms)) {
           lateClamps--; clamped[id] = now + ms; ms = 0; depth = pullDepth + 1;
         }
@@ -521,11 +550,55 @@ const preludeJS = `
     // poll calls it when nothing else is going on — once per timer pending at
     // that moment, newRound set on the first — so a page whose only pending
     // work is long timers does not wait out most of the budget for them.
+    //
+    // It is virtual time, as in headless Chromium's virtual-time budget: the
+    // page's clock is first moved to the instant the timer was due, so the
+    // callback, and anything reading Date.now() or performance.now(), sees its
+    // whole delay pass; nothing runs before its time on the page's own clock.
+    // Each timer that was not pulled in but was already due by that instant
+    // runs first, once, in (due, id) order, one per call so microtasks drain
+    // between them: late, as a browser may run any timer, never early. The
+    // clock is not stepped from one due time to the next: an interval every
+    // 100 ms would then tick seventy times on the way to a 7 s timer.
+    var drain = [], drainFor;
+    function dueUnclampedBy(t) {
+      var out = [];
+      for (var i = 0; i < qn; i++) {
+        var q = queue[i];
+        if (!q.dead && q.due <= t && clamped[q.id] === undefined) out.push(q);
+      }
+      return out.sort(function (x, y) { return before(x, y) ? -1 : 1; });
+    }
+    // advanceTo moves the page's clock forward to instant t, never back.
+    function advanceTo(t) {
+      var skip = t - realNow();
+      if (skip <= 0 || !advanceClock) return;
+      advanceClock(skip);
+      // The deadlines are instants on the page's clock; the real budget did
+      // not move, so they move with it.
+      if (deadline > 0) { deadline += skip; budgetEnd += skip; }
+    }
     function fastForward(newRound) {
       if (newRound) pullRounds++;
       var best, due = Infinity, k;
       for (k in clamped) { if (clamped[k] < due) { due = clamped[k]; best = k; } }
       if (best === undefined) return false;
+      if (drainFor !== best) {
+        drainFor = best;
+        advanceTo(due);
+        drain = dueUnclampedBy(due);
+      }
+      while (drain.length > 0) {
+        var other = drain.shift();
+        if (other.dead || entries[other.id] !== other) continue; // ran or was cleared meanwhile
+        var ot = live[other.id];
+        delete live[other.id];
+        kill(other);
+        if (ot !== undefined) nativeClear(ot.h);
+        other.run();
+        return true;
+      }
+      drainFor = undefined;
       var t = live[best], e = entries[best], fire = fires[best];
       delete live[best];
       if (e !== undefined) kill(e);
@@ -729,19 +802,12 @@ const preludeJS = `
     window.Image = Img;
   }
 
-  // Worker/SharedWorker: inert stubs — construction succeeds, messages go
-  // nowhere. Apps that offload work keep running on their main-thread fallback
-  // path (or simply never receive results) instead of throwing at load.
-  if (typeof window.Worker === 'undefined') {
-    var Wk = function () { this.onmessage = null; this.onmessageerror = null; this.onerror = null; };
-    Wk.prototype.postMessage = noop; Wk.prototype.terminate = noop;
-    Wk.prototype.addEventListener = noop; Wk.prototype.removeEventListener = noop;
-    Wk.prototype.dispatchEvent = function () { return true; };
-    window.Worker = Wk;
-    window.SharedWorker = function () {
-      this.port = { postMessage: noop, start: noop, close: noop, addEventListener: noop, removeEventListener: noop, onmessage: null };
-    };
-  }
+  // Worker and SharedWorker are not defined: the engine runs no workers
+  // (a non-goal), and an API it lacks stays undefined so feature detection
+  // tells the truth. An inert stub (construction succeeded, messages went
+  // nowhere) defeated the fallback a page takes when a worker cannot start:
+  // hackerweb's "try { new Worker(...) } catch { use XHR }" never loaded its
+  // stories, even live.
 
   window.requestAnimationFrame = function (cb) {
     return setTimeout(function () { cb(typeof Date.now === 'function' ? Date.now() : 0); }, 0);
@@ -759,10 +825,22 @@ const preludeJS = `
   // window.innerWidth/screen/devicePixelRatio constants it reads are installed
   // by preludeAPIJS (prelude_api.go).
 
-  // A frozen zero-rect (no layout engine); shared by the geometry observers below.
+  // The observers' rects under the nominal geometry (geometry.go, ADR 0024): an
+  // element that would be rendered is a viewport-wide block of no height at the
+  // viewport's corner, any other has an empty box, as getBoundingClientRect
+  // reports. The root bounds are the viewport.
   function zeroRect() {
     return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: function () { return this; } };
   }
+  function viewRect() {
+    return { x: 0, y: 0, top: 0, left: 0, right: 1280, bottom: 720, width: 1280, height: 720, toJSON: function () { return this; } };
+  }
+  function blockRect() {
+    return { x: 0, y: 0, top: 0, left: 0, right: 1280, bottom: 0, width: 1280, height: 0, toJSON: function () { return this; } };
+  }
+  var hasBoxNative = window.__unblinkHasBox;
+  delete window.__unblinkHasBox;
+  function hasBox(t) { return hasBoxNative ? !!hasBoxNative(t) : false; }
 
   // getComputedStyle returns empty-string values for every property, so guards
   // like getComputedStyle(el).display !== 'none' treat content as visible.
@@ -778,8 +856,9 @@ const preludeJS = `
   // observe real tree mutations; do not stub it here.
   //
   // IntersectionObserver/ResizeObserver have no layout, so they report a single
-  // synthetic "visible / zero-size" entry on a microtask. This makes lazy-loaded,
-  // infinite-scroll, and visibility-gated content render instead of staying blank.
+  // entry on a microtask from the nominal geometry: a rendered target is the
+  // viewport's box, wholly in view. This makes lazy-loaded, infinite-scroll,
+  // and visibility-gated content render instead of staying blank.
   //
   // An interact scroll step (scroll.go) then tells every observer still
   // watching something that its targets left view and came back: the two
@@ -789,11 +868,42 @@ const preludeJS = `
   // arrives; queued tasks hold the settle (ADR 0004), so both land in the step.
   var ioWatching = new Map(); // observer → re-notify, while it observes anything
   var ioQueue = window.__unblinkQueueTask || function (fn) { return setTimeout(fn, 0); };
+  // A target without a box intersects nothing, as in a browser; one with a box
+  // lies at the viewport's corner, so it is in view, and a zero-area target
+  // that intersects has ratio 1 (the standard's rule).
   function ioEntry(t, on) {
-    return { isIntersecting: on, intersectionRatio: on ? 1 : 0, target: t, boundingClientRect: zeroRect(), intersectionRect: zeroRect(), rootBounds: zeroRect(), time: 0 };
+    var box = hasBox(t);
+    on = on && box;
+    return { isIntersecting: on, intersectionRatio: on ? 1 : 0, target: t,
+             boundingClientRect: box ? blockRect() : zeroRect(), intersectionRect: on ? blockRect() : zeroRect(),
+             rootBounds: viewRect(), time: typeof performance !== 'undefined' && performance.now ? performance.now() : 0 };
   }
-  window.IntersectionObserver = function (cb) {
+  // The observer's options as a browser exposes them: hooks such as usehooks-ts'
+  // useIntersectionObserver count an entry as visible only when
+  // intersectionRatio >= one of observer.thresholds, and read nothing at all
+  // while thresholds was undefined (owid's charts never mounted).
+  function ioThresholds(t) {
+    var list = t === undefined ? [0] : (Array.isArray(t) ? t : [t]).map(Number);
+    list.forEach(function (v) { if (!(v >= 0 && v <= 1)) throw new RangeError("Failed to construct 'IntersectionObserver': Threshold values must be numbers between 0 and 1"); });
+    if (!list.length) list = [0];
+    return Object.freeze(list.slice().sort(function (a, b) { return a - b; }));
+  }
+  function ioRootMargin(m) {
+    if (m === undefined) return '0px 0px 0px 0px';
+    var parts = String(m).trim().split(/\s+/).filter(Boolean).map(function (p) { return p === '0' ? '0px' : p; });
+    if (!parts.length) parts = ['0px'];
+    if (parts.length > 4 || !parts.every(function (p) { return /^[-+]?(\d+\.?\d*|\.\d+)(px|%)$/.test(p); })) {
+      throw new SyntaxError("Failed to construct 'IntersectionObserver': rootMargin must be specified in pixels or percent.");
+    }
+    var t = parts[0], r = parts[1] || t, b = parts[2] || t, l = parts[3] || r;
+    return [t, r, b, l].join(' ');
+  }
+  window.IntersectionObserver = function (cb, opts) {
+    opts = opts || {};
     var self = this, targets = this._t = [];
+    this.root = opts.root || null;
+    this.rootMargin = ioRootMargin(opts.rootMargin);
+    this.thresholds = ioThresholds(opts.threshold);
     function notify(on) {
       var live = targets.filter(function (t) { return t.isConnected !== false; });
       if (live.length) cb(live.map(function (t) { return ioEntry(t, on); }), self);
@@ -814,7 +924,8 @@ const preludeJS = `
   window.ResizeObserver = function (cb) {
     var self = this;
     this.observe = function (t) { queueMicrotask(function () {
-      cb([{ target: t, contentRect: zeroRect(), borderBoxSize: [{ inlineSize: 0, blockSize: 0 }], contentBoxSize: [{ inlineSize: 0, blockSize: 0 }] }], self);
+      var box = hasBox(t), size = [{ inlineSize: box ? 1280 : 0, blockSize: 0 }];
+      cb([{ target: t, contentRect: box ? blockRect() : zeroRect(), borderBoxSize: size, contentBoxSize: size, devicePixelContentBoxSize: size }], self);
     }); };
     this.unobserve = function () {}; this.disconnect = function () {};
   };

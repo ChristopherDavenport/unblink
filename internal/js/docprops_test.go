@@ -150,3 +150,30 @@ func TestCreateEventLegacy(t *testing.T) {
 		t.Errorf("createEvent/initEvent dispatch failed:\n%s", out)
 	}
 }
+
+// TestDocumentPropertiesRedefinable: document attributes can be redefined, as
+// on Document.prototype in a browser. dw.com's app runs
+// document.__defineGetter__("referrer", …); it threw "Cannot redefine
+// property", and React's error boundary replaced the page with an error
+// message. document.location and location.href stay unforgeable, so a
+// navigation through them is still reported.
+func TestDocumentPropertiesRedefinable(t *testing.T) {
+	out := renderWith(t, `<html><body><div id="out">x</div><script>
+	  var o = [];
+	  document.__defineGetter__('referrer', function () { return 'https://ref.test/'; });
+	  o.push('referrer=' + document.referrer);
+	  Object.defineProperty(document, 'cookie', { get: function () { return 'shadow=1'; }, set: function () {}, configurable: true });
+	  o.push('cookie=' + document.cookie);
+	  Object.defineProperty(document, 'title', { value: 'T', configurable: true });
+	  o.push('title=' + document.title);
+	  function throws(f) { try { f(); return 'no'; } catch (e) { return e.name; } }
+	  o.push('doc.location=' + throws(function () { Object.defineProperty(document, 'location', { value: 1 }); }));
+	  o.push('href=' + throws(function () { Object.defineProperty(location, 'href', { value: 1 }); }));
+	  document.getElementById('out').textContent = o.join(' | ');
+	</script></body></html>`, nil)
+	got := out[strings.Index(out, `<div id="out">`):]
+	got = got[:strings.Index(got, "</div>")]
+	if want := `<div id="out">referrer=https://ref.test/ | cookie=shadow=1 | title=T | doc.location=TypeError | href=TypeError`; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

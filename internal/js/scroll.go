@@ -11,7 +11,8 @@ import (
 // clamp to; a scroll position is a number the page can read back and that
 // advances when something scrolls. That is enough for the infinite-scroll checks
 // pages actually make (innerHeight + scrollY >= body.offsetHeight - n, or
-// el.scrollTop + el.clientHeight >= el.scrollHeight - n): with zero geometry
+// el.scrollTop + el.clientHeight >= el.scrollHeight - n): with the nominal
+// geometry (no element below the root has a height)
 // they already hold, so what the page is waiting for is the scroll event, and a
 // position that grows for the ones that also compare against the last one.
 //

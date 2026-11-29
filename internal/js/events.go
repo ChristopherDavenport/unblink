@@ -74,7 +74,14 @@ func (b *bridge) addListener(reg map[string][]listenerEntry, call goja.FunctionC
 	fnVal := call.Argument(1)
 	fn, ok := goja.AssertFunction(fnVal)
 	if !ok {
-		return
+		// An EventListener object: its handleEvent is called with the object
+		// as this. Lit registers every @event binding this way (the binding's
+		// part is the listener), so dropping objects left them all dead.
+		obj, isObj := fnVal.(*goja.Object)
+		if !isObj {
+			return // null, undefined or a primitive: no listener
+		}
+		fn = b.objectListener(obj)
 	}
 	t := call.Argument(0).String()
 	opts := b.parseListenerOpts(call.Argument(2))
@@ -95,6 +102,30 @@ func (b *bridge) addListener(reg map[string][]listenerEntry, call goja.FunctionC
 	reg[t] = append(reg[t], listenerEntry{fn: fn, jsFn: fnVal, capture: opts.capture, once: opts.once, passive: passive})
 	if opts.signal != nil {
 		b.onAbort(opts.signal, func() { removeEntryByFn(reg, t, fnVal, opts.capture) })
+	}
+}
+
+// objectListener calls an EventListener object's handleEvent, looked up at
+// each invocation as the DOM standard's "inner invoke" does, so a handleEvent
+// assigned after registration is the one that runs. A missing one is a
+// TypeError thrown by JavaScript, which callReporting reports like any
+// listener's exception. The invoker is compiled once per runtime, on first use
+// (it reads no page state, so a prewarmed runtime may carry it).
+func (b *bridge) objectListener(obj *goja.Object) goja.Callable {
+	if b.handleEventInvoker == nil {
+		v, err := b.vm.RunString(`(function (listener, event) {
+  var h = listener.handleEvent;
+  if (typeof h !== 'function') throw new TypeError("The listener's handleEvent is not a function");
+  return h.call(listener, event);
+})`)
+		if err != nil {
+			panic(err) // a constant source: cannot fail
+		}
+		b.handleEventInvoker, _ = goja.AssertFunction(v)
+	}
+	invoke := b.handleEventInvoker
+	return func(_ goja.Value, args ...goja.Value) (goja.Value, error) {
+		return invoke(goja.Undefined(), append([]goja.Value{obj}, args...)...)
 	}
 }
 
@@ -632,16 +663,50 @@ func (b *bridge) setReadyState(state string) {
 
 // fireLifecycle finishes the load sequence after the page's scripts have run:
 // DOMContentLoaded (document, bubbling to window), readyState "complete", then
-// load (window).
+// load (window). While a script-inserted script or stylesheet is still loading,
+// readyState and load wait for it (delayLoad), as in a browser.
 func (b *bridge) fireLifecycle() {
 	b.setReadyState("interactive") // idempotent: normally set once the classic scripts finished
 	b.markNavTiming("domContentLoadedEventStart")
 	b.dispatchOnDocument(b.newEvent("DOMContentLoaded", true, false, b.documentObj))
 	b.markNavTiming("domContentLoadedEventEnd")
+	if b.loadDelay > 0 {
+		b.loadWaiting = true
+		return
+	}
+	b.fireLoad()
+}
+
+// fireLoad sets readyState "complete" and dispatches window load.
+func (b *bridge) fireLoad() {
 	b.setReadyState("complete")
 	b.markNavTiming("loadEventStart")
 	b.dispatchOnWindow(b.newEvent("load", false, false, b.windowObj))
 	b.markNavTiming("loadEventEnd")
+}
+
+// delayLoad marks one inserted script or stylesheet as delaying the load
+// event, and returns the function its load or error handling calls once its
+// own event has been dispatched; when it is the last one, the deferred
+// window load fires there. An HTML document's load waits for every such fetch
+// started before it, so code a loaded script sets up for load still sees it:
+// hackerweb's bundle, inserted by an inline script, ends with
+// `window.onload = hw.init`, and load had already fired when it ran. Once
+// load has fired (or for a bridge with no page load) nothing is delayed. Call
+// both on the loop goroutine. The loads carry their own timeouts and the
+// render its budget, so a load cannot be held forever.
+func (b *bridge) delayLoad() (done func()) {
+	if b.readyState == "complete" || b.readyState == "" {
+		return func() {}
+	}
+	b.loadDelay++
+	return func() {
+		b.loadDelay--
+		if b.loadDelay == 0 && b.loadWaiting {
+			b.loadWaiting = false
+			b.fireLoad()
+		}
+	}
 }
 
 // markNavTiming records "now" for one milestone of the page load on

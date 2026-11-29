@@ -3,6 +3,179 @@
 All notable changes are recorded here. Earlier history lives in the phase log of
 [docs/architecture.md](docs/architecture.md).
 
+## v0.28.0 — 2026-11-28
+
+### Fixed
+
+- **`setAttributeNS` and the other namespaced attribute methods were
+  missing.** Ember's renderer sets an SVG icon's `xlink:href` with
+  `setAttributeNS`, and the `TypeError` aborted the app's first render, so the
+  `emberobserver` corpus page rendered nothing (recall 0.000 → 0.997).
+  `getAttributeNS`, `hasAttributeNS`, `setAttributeNS` and `removeAttributeNS`
+  now work on every element. A script's attribute is stored under its qualified
+  name, as `setAttribute` stores it. The namespace URI is recovered from the
+  `xlink`, `xml` and `xmlns` prefixes, so a parsed `<use xlink:href>` is found
+  as well. Any other namespace is matched on the local name alone.
+- **A script-inserted `<link rel=stylesheet>` never fired `load`.** Vite's
+  preload helper inserts one per CSS dependency of a route and waits for its
+  `load` or `error` before importing the route's code. Neither event came, so
+  crates.io never requested its route chunk or its API data and rendered only
+  its title (`crates-home` 0.000 → 0.960, `crates-serde` 0.000 → 0.897). Such a
+  link now fires `load` on a later task, inside the settle bracket. Nothing is
+  fetched, because there is no CSSOM to apply the sheet to.
+- **Window `load` fired before scripts that other scripts had inserted.**
+  `DOMContentLoaded`, `readyState` "complete" and `load` were dispatched back
+  to back once the document's own scripts had run, while a script an inline
+  script had inserted was still being fetched. A bundle that ends with
+  `window.onload = init` (hackerweb's) then never ran its init. As in a
+  browser, `readyState` "complete" and `load` now wait until every script and
+  stylesheet inserted before them has loaded or failed. `DOMContentLoaded` is
+  unchanged. `hackerweb` still scores ~0 under replay: its data comes from a
+  Worker whose requests the capture does not record.
+- **The `idb` library's shortcut methods were undefined.** The IndexedDB
+  stand-in kept each object store's and index's methods on the instance, and
+  `IDBObjectStore.prototype` and `IDBIndex.prototype` were empty. `idb`
+  creates `db.get`, `db.count`, `db.put(storeName, …)` and the `…FromIndex`
+  forms only for method names it finds on those prototypes, so each call threw
+  `Value is not an object` (Mastodon's emoji database, after `await
+  db.count(…)`). The methods now live on the prototypes, as in a browser.
+- **DOMPurify sanitised the live page instead of its own copy.** DOMPurify
+  borrows `getElementsByTagName` and the other query methods from `document`
+  and calls them on the document its `DOMParser` made. Those methods ignored
+  `this` and searched the live page, so DOMPurify found the page's own body,
+  stripped forbidden elements and attributes from it (Swagger UI lost its
+  form), and returned the page's markup as each "sanitised" fragment. The
+  document's query methods now search the document they are called on.
+  `el.attributes` is now a `NamedNodeMap`, and the interface exists: without it
+  DOMPurify's clobbering check threw, and React unmounted Swagger UI
+  (`swagger-petstore` 0.000 → 0.931). Neither bug crossed an origin, since
+  both documents belong to the same page. The corruption did reach what the
+  agent was shown.
+- **A list inside a link ran its items together.** Markdown cannot nest a list
+  in a link or a heading, so the converter writes its `ul`/`ol`/`li` there as
+  spans. Inline separation ran before that and treated them as blocks, so a
+  card's tag list came out glued to the text before it: "Read
+  more...aidatasciencemachinelearningpython" (`vue-realworld` 0.812 → 0.977).
+  Inside an inline element or a heading, list items are now separated like
+  any other touching inline pieces, by the same rules. Lists elsewhere are
+  unchanged.
+- **Page code could not redefine `document` properties.** In a browser,
+  `document.referrer`, `document.cookie`, `document.title` and the rest are
+  attributes on `Document.prototype`, and a page may shadow them. The engine
+  defined them as non-configurable own properties, so dw.com's
+  `document.__defineGetter__("referrer", …)` threw "Cannot redefine property".
+  React's error boundary then replaced the page with its error message, and
+  the render-collapse guard returned the server HTML (`dw-persian` 0.490 →
+  0.554–0.842 across repeats). They are now configurable. Consent managers
+  that wrap `document.cookie` hit the same error. A redefinition only changes
+  what page code reads: cookie rules are enforced behind the engine's own
+  setter. `document.location` and `location.href` stay non-configurable
+  (`[LegacyUnforgeable]`), so a navigation through them is always reported.
+- **`IntersectionObserver` had no `root`, `rootMargin` or `thresholds`.** Hooks
+  such as usehooks-ts' `useIntersectionObserver` count an entry as visible only
+  when its ratio reaches one of `observer.thresholds`, so with the attribute
+  missing nothing ever counted as visible and content behind it never mounted.
+  The three attributes now reflect the constructor's options as in a browser,
+  with the same `RangeError` and `SyntaxError` for invalid ones. Every observed
+  element is still reported fully visible, since there is no layout. Lazy
+  widgets below the fold therefore start too: on `tagesschau` the video
+  players now add their durations (0.973 → 0.952, still a pass).
+  `owid-life-expectancy` needs this and a non-zero element size as well, so
+  its score is unchanged (0.252).
+- **Lit's event bindings never fired.** `addEventListener` silently ignored a
+  listener that was an object with `handleEvent` rather than a function. Lit
+  registers every `@event=` binding that way, so all of them were dead on
+  every Lit page. Object listeners now work on elements, the document and the
+  window, with `handleEvent` looked up at each call as the DOM standard
+  requires.
+- **A cloned custom element was not upgraded until it was inserted.**
+  `document.importNode` and `cloneNode` now upgrade defined custom elements in
+  the copy before returning it, as a browser does. A clone of a template's
+  content is still left un-upgraded. Lit sets `.model` on cloned elements
+  before inserting them, and an element that was not yet upgraded lost the
+  value. Together with the listener fix this is `caniuse-grid` 0.739 → 0.959:
+  the usage panel and the numbered notes now render.
+- **Touching buttons whose labels were numbers ran together.** Inline
+  separation never puts a space between two digits (a number can be rendered
+  one digit group at a time), so a row of version buttons read
+  "19.1.919.1.1019.2.0". Adjacent buttons are now always separated, as table
+  cells already were: a control is never part of another control's number
+  (`bundlephobia-react` 0.709 → 0.880).
+- **A fast-forwarded timer ran early by the page's own clock.** When the
+  settle runs a pulled-in timer as soon as the page is quiet, it now first
+  moves the page's clock (`Date.now()`, `performance.now()`, event
+  timestamps) to the instant the timer was due. Every shorter timer already
+  due by then runs first, once, late. This is virtual time, like
+  headless Chromium's virtual-time budget: a callback scheduled for 7 s sees
+  7 s pass instead of 100 ms, and no callback ever runs before its due time.
+  The page's clock ends up ahead of the wall clock by the time skipped, at
+  most 30 s per step (ADR 0004, amended 2026-11-28). No corpus page's recall
+  moved.
+- **Content behind a timer shorter than the budget was lost.** Only a timer
+  that would outlast the timer-clamp deadline (about 4.4 s at the default
+  budget) was pulled into the render, so content behind a 7 s timer arrived
+  and content behind a 2 s one did not. A one-shot timer of 50 ms or more is
+  now pulled in at its own delay, under the same bounds as before (never over
+  30 s, three times per callback), and fast-forwarded in virtual time
+  (`htmx-lazy-load` 0.804 → 0.990; `dw-persian` steady at 0.842). Pages send
+  a few more of the requests a browser would send in that time, mostly
+  analytics beacons.
+- **Page scripts were told every element was hidden.** Element geometry was
+  all zeros, and on the web platform a zero box means "not rendered": jQuery's
+  `:visible` was false everywhere, `offsetParent` was always null, and the
+  engine's own IntersectionObserver contradicted it. Geometry is now one
+  declared model (ADR 0024). `<html>`/`<body>` are the 1280×720 viewport, every
+  other rendered element is a viewport-wide box of no height, and an element
+  that would not be rendered (hidden, `display:none`, a closed dialog or
+  details, detached) is empty. `getBoundingClientRect`, `getClientRects`, the
+  `offset*`/`client*`/`scroll*` sizes, `offsetParent`, ResizeObserver and
+  IntersectionObserver give that one answer. The boxes have no height on
+  purpose: a viewport-tall box was measured too, and it made virtualised code
+  editors show one line. No corpus page moved by more than noise.
+- **The MCP server says what it is.** Its initialisation instructions now tell
+  a client that unblink runs page JavaScript in its own engine with no layout,
+  what page scripts see (nominal geometry, virtual time), and which APIs are
+  absent, so a result is not taken for a full browser's.
+- **`Worker` and `SharedWorker` are no longer inert stubs.** Construction
+  succeeded and messages went nowhere, which told a page it had a worker when
+  nothing ran. A page that falls back when a worker cannot start never fell
+  back: hackerweb's `try { new Worker(…) } catch { XHR }` never loaded its
+  stories, even live. Both are now undefined, as for any API the engine lacks,
+  so feature detection and guarded construction take the page's main-thread
+  path. Pages that use a worker for search (svelte.dev, lit.dev) now report
+  `Worker is not defined` in `js_errors` where they used to wait silently. No
+  corpus page's recall moved.
+
+### Changed
+
+- **The corpus harness counts lost error reports and GA4 beacons as
+  harmless.** A lost request excuses a low score into bucket d only when its
+  response could have changed the page. Error reporters (trackjs, Bugsnag,
+  Rollbar, Raygun, Honeybadger), Google Analytics 4's `www.google.com/g/collect`
+  collector and Google's ad-conversion paths cannot. The same goes for the
+  `opensearch.xml` description, which Chromium fetches for itself. Each of
+  those had hidden an engine bug behind "replay incomplete":
+  `emberobserver`'s lost request was trackjs reporting its crash, and
+  `swagger-petstore` and `caniuse-grid` lost only GA4 beacons. A
+  `WebAssembly is not defined` error now lands in bucket b with the other
+  declared non-goals (`angular-home` a → b). Recall does not change.
+- **The corpus scorer keeps URLs the page displays.** Before tokenising a
+  tool's output, the scorer drops what `innerText` never shows, bare URLs
+  included. That also removed URLs that are visible text: hn.algolia's story
+  domains, a GitHub repository's homepage link, an API spec's server URL.
+  The oracle keeps those, and no tool could match them. A bare URL now stays
+  when its words appear in the page's visible text. It still goes when they
+  don't. `corpus-compare` scores every tool the same way. Over the 113 pages
+  mean recall rises 0.958 → 0.965 and no page's score falls (`hn-algolia`
+  0.709 → 0.988, `redoc-demo` and `htmx-home` to 1.000, `github-repo` 0.695 →
+  0.774). Corpus numbers from before this change are not comparable with
+  later ones.
+- **The corpus report shows when a render was discarded.** A page whose
+  render the collapse guard threw away (ADR 0023) scores the same as
+  `render=false`. Nothing said so: `dw-persian`'s error boundary swallowed its
+  script error. `render_discarded` is now in each page's JSON, on the
+  `CORPUS_DEBUG` render line, and in the notes under a low-scoring page.
+
 ## v0.27.0 — 2026-11-28
 
 ### Security
