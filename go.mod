@@ -14,7 +14,7 @@ require (
 	github.com/evanw/esbuild v0.28.2
 	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/mmcdole/gofeed v1.5.0
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/nationallibraryofnorway/whatwg-url v0.9.1
 	github.com/refraction-networking/utls v1.8.2
 	golang.org/x/image v0.48.0
