@@ -13,7 +13,7 @@ require (
 	github.com/dop251/goja_nodejs v0.0.0-20260918173711-b481721df8a2
 	github.com/evanw/esbuild v0.28.2
 	github.com/microcosm-cc/bluemonday v1.0.27
-	github.com/mmcdole/gofeed v1.5.0
+	github.com/mmcdole/gofeed v1.7.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/nationallibraryofnorway/whatwg-url v0.9.1
 	github.com/refraction-networking/utls v1.8.2
