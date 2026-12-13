@@ -1899,7 +1899,7 @@ func (b *Browser) SubmitWithSubmitter(ctx context.Context, sessionID, formRef, s
 		return nil, errf(ErrBadInput, "no form matching %q (%d forms on page; list them with the forms tool)", formRef, len(cur.Meta.Forms))
 	}
 
-	selected, err := formSubmitter(form.Fields, strings.TrimSpace(submitter), values)
+	selected, err := formSubmitter(form.Fields, submitter, values)
 	if err != nil {
 		return nil, err
 	}

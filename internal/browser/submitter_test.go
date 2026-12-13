@@ -18,7 +18,7 @@ func TestSubmitExplicitSuccessfulControl(t *testing.T) {
 		{"image coordinates", "#image", url.Values{"image_pick.x": {"0"}, "image_pick.y": {"0"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, b, posted := successfulForm(t)
+			ctx, b, requests := successfulForm(t)
 			if _, err := b.SubmitWithSubmitter(ctx, "form", "filters", tc.ref, nil, nil, false); err != nil {
 				t.Fatal(err)
 			}
@@ -29,7 +29,7 @@ func TestSubmitExplicitSuccessfulControl(t *testing.T) {
 			for k, vs := range tc.add {
 				want[k] = vs
 			}
-			if got := posted(); got != want.Encode() {
+			if got := requests.lastData(); got != want.Encode() {
 				t.Errorf("POST body = %q, want %q", got, want.Encode())
 			}
 		})
@@ -58,15 +58,34 @@ func TestSubmitRejectsInvalidSubmitterWithoutRequest(t *testing.T) {
 		{name: "disabled non-file field", files: []browser.FilePart{{Field: "blocked", Filename: "test.txt", Data: []byte("fixture")}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, b, posted := successfulForm(t)
+			ctx, b, requests := successfulForm(t)
+			before := len(requests.snapshot())
 			_, err := b.SubmitWithSubmitter(ctx, "form", "filters", tc.ref, tc.values, tc.files, false)
 			var input *browser.Error
 			if !errors.As(err, &input) || input.Code != browser.ErrBadInput {
 				t.Errorf("submit error = %v, want bad_input", err)
 			}
-			if got := posted(); got != "" {
-				t.Errorf("unexpected POST body: %q", got)
+			if got := requests.snapshot()[before:]; len(got) != 0 {
+				t.Errorf("unexpected requests: %#v", got)
 			}
 		})
+	}
+}
+
+func TestSubmitRejectsAmbiguousButtonWithSharedDataName(t *testing.T) {
+	ctx, b, requests := countedForm(t, `
+		<form id="filters" action="/get">
+			<input name="search" value="initial">
+			<button name="search" value="Apply">One</button>
+			<button name="search" value="Apply">Two</button>
+		</form>`)
+	before := len(requests.snapshot())
+	_, err := b.Submit(ctx, "form", "filters", map[string]string{"search": "Apply"}, nil, false)
+	var input *browser.Error
+	if !errors.As(err, &input) || input.Code != browser.ErrBadInput {
+		t.Errorf("submit error = %v, want bad_input", err)
+	}
+	if got := requests.snapshot()[before:]; len(got) != 0 {
+		t.Errorf("unexpected requests: %#v", got)
 	}
 }

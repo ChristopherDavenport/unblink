@@ -223,9 +223,6 @@ func extractForms(doc *html.Node, base, pageURL *url.URL, res *idResolver, minte
 				continue
 			}
 		}
-		if inTemplate(fld) {
-			continue
-		}
 		formless = append(formless, fx.fields(fld)...)
 	}
 	return out, formless
@@ -254,6 +251,9 @@ func formFields(doc *html.Node, res *idResolver) (map[*html.Node][]*html.Node, [
 	owned := map[*html.Node][]*html.Node{}
 	var unowned []*html.Node
 	for _, fld := range selField.MatchAll(doc) {
+		if inTemplate(fld) {
+			continue
+		}
 		var owner *html.Node
 		if key, ok := lookupAttr(fld, page.FormOwnerAttr); ok && isCustomField(fld) {
 			owner = keyed[key]

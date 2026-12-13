@@ -2,8 +2,12 @@ package browser_test
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
+	"sync"
 	"testing"
 
 	"github.com/christopherdavenport/unblink/internal/browser"
@@ -11,13 +15,65 @@ import (
 
 const defaultSuccessfulFields = "absent=Display+text&default_check=on&empty_check=&explicit=&implicit=&legend=kept&note=&repeat=one&repeat=two&some=one&some="
 
-func successfulForm(t *testing.T) (context.Context, *browser.Browser, func() string) {
+type formRequest struct {
+	method, path, data string
+}
+
+type formRequests struct {
+	mu  sync.Mutex
+	log []formRequest
+}
+
+func (r *formRequests) snapshot() []formRequest {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]formRequest(nil), r.log...)
+}
+
+func (r *formRequests) lastData() string {
+	entries := r.snapshot()
+	return entries[len(entries)-1].data
+}
+
+func successfulForm(t *testing.T) (context.Context, *browser.Browser, *formRequests) {
 	t.Helper()
 	html, err := os.ReadFile("testdata/forms-successful.html")
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, posted := formSite(t, string(html))
+	return countedForm(t, string(html))
+}
+
+// countedForm records every request, including unexpected methods and paths.
+func countedForm(t *testing.T, html string) (context.Context, *browser.Browser, *formRequests) {
+	t.Helper()
+	requests := &formRequests{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data := r.URL.RawQuery
+		var readErr error
+		if r.Method == http.MethodPost {
+			var body []byte
+			body, readErr = io.ReadAll(r.Body)
+			data = string(body)
+		}
+		requests.mu.Lock()
+		requests.log = append(requests.log, formRequest{r.Method, r.URL.Path, data})
+		requests.mu.Unlock()
+		if readErr != nil {
+			http.Error(w, "fixture read failed", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		switch r.URL.Path {
+		case "/":
+			_, _ = io.WriteString(w, html)
+		case "/post", "/get":
+			_, _ = io.WriteString(w, "<!doctype html><title>Done</title>")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
 	b, err := browser.New(browser.WithAllowPrivate(true))
 	if err != nil {
 		t.Fatal(err)
@@ -26,11 +82,11 @@ func successfulForm(t *testing.T) (context.Context, *browser.Browser, func() str
 	if _, err := b.Browse(ctx, browser.Request{SessionID: "form", URL: srv.URL}); err != nil {
 		t.Fatal(err)
 	}
-	return ctx, b, posted
+	return ctx, b, requests
 }
 
 func TestSubmitSuccessfulControlsDefault(t *testing.T) {
-	ctx, b, posted := successfulForm(t)
+	ctx, b, requests := successfulForm(t)
 	forms, err := b.Forms(ctx, browser.Request{SessionID: "form", UseCurrent: true})
 	if err != nil {
 		t.Fatal(err)
@@ -47,13 +103,13 @@ func TestSubmitSuccessfulControlsDefault(t *testing.T) {
 	if _, err := b.Submit(ctx, "form", "filters", nil, nil, false); err != nil {
 		t.Fatal(err)
 	}
-	if got := posted(); got != defaultSuccessfulFields {
+	if got := requests.lastData(); got != defaultSuccessfulFields {
 		t.Errorf("POST body = %q, want %q", got, defaultSuccessfulFields)
 	}
 }
 
 func TestSubmitSuccessfulControlsLegacySelection(t *testing.T) {
-	ctx, b, posted := successfulForm(t)
+	ctx, b, requests := successfulForm(t)
 	values := map[string]string{
 		"op": "Apply", "note": "updated", "repeat": "override", "blocked": "ignored",
 		"reset": "ignored", "ordinary": "ignored", "legacy": "kept",
@@ -69,7 +125,90 @@ func TestSubmitSuccessfulControlsLegacySelection(t *testing.T) {
 	want.Set("repeat", "override")
 	want.Set("legacy", "kept")
 	want.Set("op", "Apply")
-	if got := posted(); got != want.Encode() {
+	if got := requests.lastData(); got != want.Encode() {
 		t.Errorf("POST body = %q, want %q", got, want.Encode())
+	}
+}
+
+func TestSubmitSuccessfulControlsIgnoresInertTemplate(t *testing.T) {
+	ctx, b, requests := countedForm(t, `
+		<form id="filters" action="/post" method="post">
+			<input name="q" value="one">
+			<button name="op" value="Apply" id="real">Apply</button>
+			<template>
+				<button name="op" value="Apply" id="ghost">Apply</button>
+				<input name="ghost" type="hidden" value="">
+			</template>
+		</form>`)
+	forms, err := b.Forms(ctx, browser.Request{SessionID: "form", UseCurrent: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fields := forms[0].Fields; len(fields) != 2 || fields[1].Selector != "#real" {
+		t.Errorf("form fields = %+v, want q and #real only", fields)
+	}
+	before := len(requests.snapshot())
+	if _, err := b.Submit(ctx, "form", "filters", map[string]string{"op": "Apply"}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	got := requests.snapshot()[before:]
+	want := formRequest{http.MethodPost, "/post", "op=Apply&q=one"}
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("outgoing requests = %#v, want %#v only", got, want)
+	}
+}
+
+func TestSubmitSuccessfulControlsGet(t *testing.T) {
+	for _, tc := range []struct {
+		name, submitter, want string
+		values                map[string]string
+	}{
+		{"ordinary override at disabled name", "", "empty=&line=1&line=2&search=blue", map[string]string{"search": "blue", "disabled_only": "ignored"}},
+		{"whitespace in name", " apply ", "+apply+=Spaced&empty=&line=1&line=2&search=initial", nil},
+		{"name without whitespace", "apply", "apply=Plain&empty=&line=1&line=2&search=initial", nil},
+		{"data and chosen action share a name", "#choose", "empty=&line=1&line=2&search=Choose&search=blue", map[string]string{"search": "blue"}},
+		{"matching enabled action takes priority", "", "empty=&line=1&line=2&search=Choose&search=initial", map[string]string{"search": "Choose"}},
+		{"only disabled action has this value", "", "empty=&line=1&line=2&search=Disabled", map[string]string{"search": "Disabled"}},
+		{"nonmatching value with enabled action", "", "empty=&line=1&line=2&search=green", map[string]string{"search": "green"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, b, requests := countedForm(t, `
+				<form id="filters" action="/get" method="get">
+					<button name="search" value="Disabled" disabled>Disabled</button>
+					<button name="search" value="Choose" id="choose">Choose</button>
+					<input name="search" value="initial">
+					<input name="disabled_only" value="x" disabled>
+					<select name="empty"><option value="">Empty</option></select>
+					<input name="line" value="1"><input name="line" value="2">
+					<button name=" apply " value="Spaced">Spaced</button>
+					<button name="apply" value="Plain">Plain</button>
+				</form>`)
+			before := len(requests.snapshot())
+			if _, err := b.SubmitWithSubmitter(ctx, "form", "filters", tc.submitter, tc.values, nil, false); err != nil {
+				t.Fatal(err)
+			}
+			got := requests.snapshot()[before:]
+			want := formRequest{http.MethodGet, "/get", tc.want}
+			if len(got) != 1 || got[0] != want {
+				t.Errorf("outgoing requests = %#v, want %#v only", got, want)
+			}
+		})
+	}
+}
+
+func TestSubmitSuccessfulControlsOverrideSharedDisabledName(t *testing.T) {
+	ctx, b, requests := countedForm(t, `
+		<form id="filters" action="/get">
+			<input name="search" value="initial">
+			<button name="search" value="Disabled" disabled>Disabled</button>
+		</form>`)
+	before := len(requests.snapshot())
+	if _, err := b.Submit(ctx, "form", "filters", map[string]string{"search": "blue"}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	got := requests.snapshot()[before:]
+	want := formRequest{http.MethodGet, "/get", "search=blue"}
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("outgoing requests = %#v, want %#v only", got, want)
 	}
 }

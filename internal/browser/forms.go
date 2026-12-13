@@ -14,12 +14,21 @@ func isSubmitControl(f page.Field) bool {
 }
 
 // formSubmitter selects one enabled control belonging to this form. A values
-// entry for a submitter name is selection intent, not an ordinary override.
+// entry resolves to a submitter only if an enabled button has that name
+// and value. An enabled ordinary field can otherwise take the override.
 func formSubmitter(fields []page.Field, ref string, overrides map[string]string) (int, error) {
 	byName := make(map[string][]int)
+	editable := make(map[string]bool)
 	selected := -1
 	for i, f := range fields {
 		if !isSubmitControl(f) {
+			switch strings.ToLower(f.Type) {
+			case "button", "reset":
+			default:
+				if !f.Disabled && f.Name != "" {
+					editable[f.Name] = true
+				}
+			}
 			continue
 		}
 		if f.Name != "" {
@@ -41,25 +50,29 @@ func formSubmitter(fields []page.Field, ref string, overrides map[string]string)
 			continue
 		}
 		value := overrides[name]
-		if selected != -1 {
-			f := fields[selected]
-			if f.Name == name && f.Value == value {
-				continue
-			}
-			return -1, errf(ErrBadInput, "submitter conflicts with values for %q", name)
+		if selected != -1 && fields[selected].Name == name && fields[selected].Value == value {
+			continue // Explicit selection can disambiguate equal button values.
 		}
+		match := -1
 		for _, i := range indices {
 			if fields[i].Disabled || fields[i].Value != value {
 				continue
 			}
-			if selected != -1 {
+			if match != -1 {
 				return -1, errf(ErrBadInput, "ambiguous submitter value for %q; use its selector from forms", name)
 			}
-			selected = i
+			match = i
 		}
-		if selected == -1 {
+		if match == -1 {
+			if editable[name] {
+				continue
+			}
 			return -1, errf(ErrBadInput, "no enabled submitter for the supplied value of %q", name)
 		}
+		if selected != -1 {
+			return -1, errf(ErrBadInput, "submitter conflicts with values for %q", name)
+		}
+		selected = match
 	}
 	if selected != -1 && fields[selected].SubmitOverrides {
 		return -1, errf(ErrBadInput, "submitter overrides the form action, method or encoding; use interact to activate it")
@@ -80,10 +93,16 @@ func imageFieldNames(name string) (x, y string) {
 func successfulFormValues(fields []page.Field, selected int, overrides map[string]string) url.Values {
 	vals := url.Values{}
 	known := make(map[string]bool)
-	editable := make(map[string]bool)
-	submitterNames := make(map[string]bool)
+	applied := make(map[string]bool)
 	imageCoordinates := make(map[string]bool)
-	var selectedX, selectedY string
+	var selectedName, selectedValue, selectedX, selectedY string
+	if selected != -1 {
+		f := fields[selected]
+		selectedName, selectedValue = f.Name, f.Value
+		if strings.EqualFold(f.Type, "image") {
+			selectedX, selectedY = imageFieldNames(f.Name)
+		}
+	}
 	for i, f := range fields {
 		known[f.Name] = true
 		switch strings.ToLower(f.Type) {
@@ -91,13 +110,10 @@ func successfulFormValues(fields []page.Field, selected int, overrides map[strin
 			x, y := imageFieldNames(f.Name)
 			imageCoordinates[x], imageCoordinates[y] = true, true
 			if i == selected {
-				selectedX, selectedY = x, y
 				vals.Add(x, "0")
 				vals.Add(y, "0")
 			}
-			submitterNames[f.Name] = true
 		case "submit":
-			submitterNames[f.Name] = true
 			if i == selected && f.Name != "" {
 				vals.Add(f.Name, f.Value)
 			}
@@ -106,16 +122,24 @@ func successfulFormValues(fields []page.Field, selected int, overrides map[strin
 			if f.Disabled || f.Name == "" {
 				continue
 			}
-			editable[f.Name] = true
+			value, override := overrides[f.Name]
+			selectsButton := f.Name == selectedName && value == selectedValue
+			if override && !selectsButton &&
+				f.Name != selectedX && f.Name != selectedY {
+				if !applied[f.Name] {
+					vals.Add(f.Name, value)
+					applied[f.Name] = true
+				}
+				continue
+			}
 			for _, value := range f.SubmitValues {
 				vals.Add(f.Name, value)
 			}
 		}
 	}
 	for name, value := range overrides {
-		if name != "" && !submitterNames[name] && (!known[name] || editable[name]) &&
-			(!imageCoordinates[name] || (editable[name] && name != selectedX && name != selectedY)) {
-			vals.Set(name, value)
+		if name != "" && !known[name] && !imageCoordinates[name] {
+			vals.Add(name, value)
 		}
 	}
 	return vals
