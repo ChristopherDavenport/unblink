@@ -559,6 +559,16 @@ Dependency direction: `page` → capability packages (`fetch`/`ratelimit`/`dom`/
     by the agent, **never read from local disk**, so a hostile page cannot turn
     submit into local-file exfiltration. Multipart requires a POST form.
     `page.Form` gains `Enctype`.
+  - **Successful form controls**: the form snapshot carries successful default
+    values separately from the fields displayed by the forms tool. This preserves
+    explicit empty values, repeated names and reflected custom element values.
+    The browser layer resolves at most one enabled submitter, from its name or
+    forms selector, or a matching value supplied for that button's name. It
+    rejects conflicting or ambiguous selectors before any request. Image
+    submitters have coordinates 0,0 because this tool has no click position.
+    Submit controls that override the form's action, method or encoding require
+    the interaction path. The existing form-level navigation and upload policy
+    apply to submit_form.
   - **MCP progress notifications for `map`** (`browser.MapProgress`): a client
     that sends `_meta.progressToken` receives throttled (500ms) progress
     notifications (`done/total` + phase message) while the up-to-60s walk runs,

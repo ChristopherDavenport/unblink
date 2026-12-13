@@ -1877,6 +1877,12 @@ type FilePart = fetch.FilePart
 // enctype=multipart/form-data) switch the submission to multipart encoding;
 // file uploads require a POST form.
 func (b *Browser) Submit(ctx context.Context, sessionID, formRef string, values map[string]string, files []FilePart, render bool) (*BrowseResult, error) {
+	return b.SubmitWithSubmitter(ctx, sessionID, formRef, "", values, files, render)
+}
+
+// SubmitWithSubmitter is Submit with an optional enabled submit input or button,
+// matched by name or by the selector returned by Forms.
+func (b *Browser) SubmitWithSubmitter(ctx context.Context, sessionID, formRef, submitter string, values map[string]string, files []FilePart, render bool) (*BrowseResult, error) {
 	sess, err := b.sessions.GetOrCreate(sessionID)
 	if err != nil {
 		return nil, err
@@ -1893,29 +1899,14 @@ func (b *Browser) Submit(ctx context.Context, sessionID, formRef string, values 
 		return nil, errf(ErrBadInput, "no form matching %q (%d forms on page; list them with the forms tool)", formRef, len(cur.Meta.Forms))
 	}
 
-	// The defaults are the form's entry list as the forms tool showed it: fields
-	// sharing a name (checkboxes, a custom element's FormData entries, repeated
-	// inputs) each contribute, in order, and an unchecked checkbox/radio contributes
-	// nothing. A caller's value for a name then replaces every entry of that name.
-	vals := url.Values{}
-	for _, f := range form.Fields {
-		value := f.Value
-		switch strings.ToLower(f.Type) {
-		case "checkbox", "radio":
-			if f.Checked != "true" {
-				continue
-			}
-			if value == "" {
-				value = "on"
-			}
-		}
-		if f.Name != "" && value != "" {
-			vals.Add(f.Name, value)
-		}
+	selected, err := formSubmitter(form.Fields, strings.TrimSpace(submitter), values)
+	if err != nil {
+		return nil, err
 	}
-	for k, v := range values {
-		vals.Set(k, v)
+	if err := validateFormFiles(form.Fields, files); err != nil {
+		return nil, err
 	}
+	vals := successfulFormValues(form.Fields, selected, values)
 
 	multipart := len(files) > 0 || strings.Contains(form.Enctype, "multipart/form-data")
 	if multipart && !strings.EqualFold(form.Method, "POST") {
