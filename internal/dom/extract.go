@@ -192,6 +192,9 @@ func extractForms(doc *html.Node, base, pageURL *url.URL, res *idResolver, minte
 	owned, unowned := formFields(doc, res)
 	fx := fieldExtractor{doc: doc, res: res, minter: minter, ix: ix}
 	for _, f := range selForm.MatchAll(doc) {
+		if inTemplate(f) {
+			continue
+		}
 		action := resolveURL(base, attr(f, "action"))
 		if action == "" && pageURL != nil {
 			action = pageURL.String()
@@ -243,6 +246,9 @@ func formFields(doc *html.Node, res *idResolver) (map[*html.Node][]*html.Node, [
 	if selFormRef.MatchFirst(doc) != nil { // some field names its form owner
 		keyed = map[string]*html.Node{}
 		for _, f := range selForm.MatchAll(doc) {
+			if inTemplate(f) {
+				continue
+			}
 			if key := attr(f, page.FormKeyAttr); key != "" && keyed[key] == nil {
 				keyed[key] = f
 			}
@@ -258,7 +264,7 @@ func formFields(doc *html.Node, res *idResolver) (map[*html.Node][]*html.Node, [
 		if key, ok := lookupAttr(fld, page.FormOwnerAttr); ok && isCustomField(fld) {
 			owner = keyed[key]
 		} else if id, ok := lookupAttr(fld, "form"); ok {
-			if t := res.get(id); t != nil && t.Data == "form" {
+			if t := res.get(id); t != nil && t.Data == "form" && !inTemplate(t) {
 				owner = t
 			}
 		} else {
@@ -404,9 +410,12 @@ func selectFieldValues(n *html.Node) (options []string, displayed string, submit
 	var firstEnabled, chosen bool
 	var fallback string
 	for _, option := range selOption.MatchAll(n) {
+		if inTemplate(option) {
+			continue
+		}
 		value, exists := lookupAttr(option, "value")
 		if !exists {
-			value = collapsedText(option)
+			value = fieldLabelText(option)
 		}
 		options = append(options, value)
 		disabled := hasAttr(option, "disabled") ||

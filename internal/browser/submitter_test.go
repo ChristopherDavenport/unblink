@@ -2,6 +2,7 @@ package browser_test
 
 import (
 	"errors"
+	"net/http"
 	"net/url"
 	"testing"
 
@@ -19,6 +20,7 @@ func TestSubmitExplicitSuccessfulControl(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, b, requests := successfulForm(t)
+			before := len(requests.snapshot())
 			if _, err := b.SubmitWithSubmitter(ctx, "form", "filters", tc.ref, nil, nil, false); err != nil {
 				t.Fatal(err)
 			}
@@ -29,9 +31,7 @@ func TestSubmitExplicitSuccessfulControl(t *testing.T) {
 			for k, vs := range tc.add {
 				want[k] = vs
 			}
-			if got := requests.lastData(); got != want.Encode() {
-				t.Errorf("POST body = %q, want %q", got, want.Encode())
-			}
+			requests.expectOnly(t, before, formRequest{http.MethodPost, "/post", want.Encode()})
 		})
 	}
 }

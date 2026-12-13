@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 
@@ -30,9 +31,12 @@ func (r *formRequests) snapshot() []formRequest {
 	return append([]formRequest(nil), r.log...)
 }
 
-func (r *formRequests) lastData() string {
-	entries := r.snapshot()
-	return entries[len(entries)-1].data
+func (r *formRequests) expectOnly(t *testing.T, before int, want formRequest) {
+	t.Helper()
+	got := r.snapshot()[before:]
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("outgoing requests = %#v, want %#v only", got, want)
+	}
 }
 
 func successfulForm(t *testing.T) (context.Context, *browser.Browser, *formRequests) {
@@ -100,12 +104,11 @@ func TestSubmitSuccessfulControlsDefault(t *testing.T) {
 	if !found {
 		t.Error("the implicit empty option was not listed as empty")
 	}
+	before := len(requests.snapshot())
 	if _, err := b.Submit(ctx, "form", "filters", nil, nil, false); err != nil {
 		t.Fatal(err)
 	}
-	if got := requests.lastData(); got != defaultSuccessfulFields {
-		t.Errorf("POST body = %q, want %q", got, defaultSuccessfulFields)
-	}
+	requests.expectOnly(t, before, formRequest{http.MethodPost, "/post", defaultSuccessfulFields})
 }
 
 func TestSubmitSuccessfulControlsLegacySelection(t *testing.T) {
@@ -114,6 +117,7 @@ func TestSubmitSuccessfulControlsLegacySelection(t *testing.T) {
 		"op": "Apply", "note": "updated", "repeat": "override", "blocked": "ignored",
 		"reset": "ignored", "ordinary": "ignored", "legacy": "kept",
 	}
+	before := len(requests.snapshot())
 	if _, err := b.Submit(ctx, "form", "filters", values, nil, false); err != nil {
 		t.Fatal(err)
 	}
@@ -125,9 +129,7 @@ func TestSubmitSuccessfulControlsLegacySelection(t *testing.T) {
 	want.Set("repeat", "override")
 	want.Set("legacy", "kept")
 	want.Set("op", "Apply")
-	if got := requests.lastData(); got != want.Encode() {
-		t.Errorf("POST body = %q, want %q", got, want.Encode())
-	}
+	requests.expectOnly(t, before, formRequest{http.MethodPost, "/post", want.Encode()})
 }
 
 func TestSubmitSuccessfulControlsIgnoresInertTemplate(t *testing.T) {
@@ -211,4 +213,59 @@ func TestSubmitSuccessfulControlsOverrideSharedDisabledName(t *testing.T) {
 	if len(got) != 1 || got[0] != want {
 		t.Errorf("outgoing requests = %#v, want %#v only", got, want)
 	}
+}
+
+func TestSubmitSuccessfulControlsIgnoresInertOptions(t *testing.T) {
+	ctx, b, requests := countedForm(t, `
+		<form id="filters" action="/post" method="post">
+			<select name="filter">
+				<option value="" selected>Choose one</option>
+				<template><option selected value="ghost">Inert choice</option></template>
+				<option value="ready">Ready</option>
+			</select>
+			<select name="fallback">
+				<template><option value="ghost">Inert fallback</option></template>
+				<option value="">Choose one</option>
+			</select>
+			<select name="label"><option>Visible<template><span>ghost</span></template></option></select>
+			<select name="tags" multiple>
+				<option value="" selected>Blank</option>
+				<template><option value="ghost" selected>Inert tag</option></template>
+				<option value="blue" selected>Blue</option>
+			</select>
+		</form>
+		<template><form id="ghost-form" action="/ghost"><input name="unused"></form></template>`)
+	forms, err := b.Forms(ctx, browser.Request{SessionID: "form", UseCurrent: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(forms) == 0 || forms[0].ID != "filters" {
+		t.Fatalf("forms = %+v, want filters", forms)
+	}
+	if len(forms) != 1 {
+		t.Errorf("visible forms = %d, want only filters", len(forms))
+	}
+	want := map[string]struct {
+		value   string
+		options []string
+	}{
+		"filter":   {"", []string{"", "ready"}},
+		"fallback": {"", []string{""}},
+		"label":    {"Visible", []string{"Visible"}},
+		"tags":     {"", []string{"", "blue"}},
+	}
+	for _, field := range forms[0].Fields {
+		if expected, ok := want[field.Name]; !ok || !slices.Equal(field.Options, expected.options) || field.Value != expected.value {
+			t.Errorf("field %q value = %q and options = %q, want %+v", field.Name, field.Value, field.Options, expected)
+		}
+		delete(want, field.Name)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing fields: %v", want)
+	}
+	before := len(requests.snapshot())
+	if _, err := b.Submit(ctx, "form", "filters", nil, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	requests.expectOnly(t, before, formRequest{http.MethodPost, "/post", "fallback=&filter=&label=Visible&tags=&tags=blue"})
 }
