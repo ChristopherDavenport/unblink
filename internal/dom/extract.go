@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/andybalholm/cascadia"
@@ -26,7 +27,7 @@ var (
 	selAnchor   = cascadia.MustCompile("a[href]")
 	selImg      = cascadia.MustCompile("img[src]")
 	selForm     = cascadia.MustCompile("form")
-	selField    = cascadia.MustCompile("input, select, textarea, [" + page.FormValueAttr + "]")
+	selField    = cascadia.MustCompile("input, select, textarea, button, [" + page.FormValueAttr + "]")
 	selOption   = cascadia.MustCompile("option")
 	selHeadings = cascadia.MustCompile("h1, h2, h3, h4, h5, h6")
 	selPara     = cascadia.MustCompile("p")
@@ -42,7 +43,7 @@ var (
 	// A field whose form owner is not (necessarily) its ancestor form: it names the
 	// form by id, or the JS engine stamped the owner it resolved.
 	selFormRef = cascadia.MustCompile(
-		"input[form], select[form], textarea[form], [" + page.FormValueAttr + "][form], " +
+		"input[form], select[form], textarea[form], button[form], [" + page.FormValueAttr + "][form], " +
 			"[" + page.FormValueAttr + "][" + page.FormOwnerAttr + "]")
 )
 
@@ -191,6 +192,9 @@ func extractForms(doc *html.Node, base, pageURL *url.URL, res *idResolver, minte
 	owned, unowned := formFields(doc, res)
 	fx := fieldExtractor{doc: doc, res: res, minter: minter, ix: ix}
 	for _, f := range selForm.MatchAll(doc) {
+		if inTemplate(f) {
+			continue
+		}
 		action := resolveURL(base, attr(f, "action"))
 		if action == "" && pageURL != nil {
 			action = pageURL.String()
@@ -213,14 +217,14 @@ func extractForms(doc *html.Node, base, pageURL *url.URL, res *idResolver, minte
 	}
 	var formless []page.Field
 	for _, fld := range unowned {
+		if fld.Data == "button" {
+			continue
+		}
 		if fld.Data == "input" {
 			switch strings.ToLower(attr(fld, "type")) {
 			case "hidden", "submit", "reset", "button", "image":
 				continue
 			}
-		}
-		if inTemplate(fld) {
-			continue
 		}
 		formless = append(formless, fx.fields(fld)...)
 	}
@@ -242,6 +246,9 @@ func formFields(doc *html.Node, res *idResolver) (map[*html.Node][]*html.Node, [
 	if selFormRef.MatchFirst(doc) != nil { // some field names its form owner
 		keyed = map[string]*html.Node{}
 		for _, f := range selForm.MatchAll(doc) {
+			if inTemplate(f) {
+				continue
+			}
 			if key := attr(f, page.FormKeyAttr); key != "" && keyed[key] == nil {
 				keyed[key] = f
 			}
@@ -250,11 +257,14 @@ func formFields(doc *html.Node, res *idResolver) (map[*html.Node][]*html.Node, [
 	owned := map[*html.Node][]*html.Node{}
 	var unowned []*html.Node
 	for _, fld := range selField.MatchAll(doc) {
+		if inTemplate(fld) {
+			continue
+		}
 		var owner *html.Node
 		if key, ok := lookupAttr(fld, page.FormOwnerAttr); ok && isCustomField(fld) {
 			owner = keyed[key]
 		} else if id, ok := lookupAttr(fld, "form"); ok {
-			if t := res.get(id); t != nil && t.Data == "form" {
+			if t := res.get(id); t != nil && t.Data == "form" && !inTemplate(t) {
 				owner = t
 			}
 		} else {
@@ -305,7 +315,7 @@ func (fx fieldExtractor) fields(n *html.Node) []page.Field {
 		return out
 	}
 	label := fieldLabel(n, fx.res)
-	if label == "" && isCustomField(n) {
+	if label == "" && (isCustomField(n) || n.Data == "button") {
 		label = accessibleName(n, fx.res)
 	}
 	sel := selectorFor(fx.ix, fx.doc, n)
@@ -321,41 +331,25 @@ func extractField(n *html.Node, res *idResolver, minter *idMinter) page.Field {
 		Value:       attr(n, "value"),
 		Placeholder: attr(n, "placeholder"),
 		Required:    hasAttr(n, "required") || strings.EqualFold(ariaAttr(n, "aria-required"), "true"),
-		Disabled:    hasAttr(n, "disabled"),
+		Disabled:    formFieldDisabled(n),
 		Invalid:     ariaInvalid(n),
 	}
 	switch n.Data {
 	case "select":
 		f.Type = "select"
-		// A select's value is its selected option — the state page JavaScript,
-		// interact and form submission all keep on the options (the `selected`
-		// attribute), never a value attribute on the <select>. With nothing
-		// marked, a single-choice select shows its first enabled option.
-		f.Value = ""
-		var first *html.Node
-		chosen := false
-		for _, o := range selOption.MatchAll(n) {
-			v := attr(o, "value")
-			if v == "" {
-				v = collapsedText(o)
-			}
-			f.Options = append(f.Options, v)
-			if hasAttr(o, "selected") && (!chosen || !hasAttr(n, "multiple")) {
-				f.Value, chosen = v, true // single-choice: the last one marked wins
-			}
-			if first == nil && !hasAttr(o, "disabled") {
-				first = o
-			}
-		}
-		if !chosen && first != nil && !hasAttr(n, "multiple") {
-			if f.Value = attr(first, "value"); f.Value == "" {
-				f.Value = collapsedText(first)
-			}
-		}
+		f.Options, f.Value, f.SubmitValues = selectFieldValues(n)
 	case "textarea":
 		f.Type = "textarea"
 		if f.Value == "" {
 			f.Value = collapsedText(n)
+		}
+		f.SubmitValues = []string{f.Value}
+	case "button":
+		switch strings.ToLower(attr(n, "type")) {
+		case "reset", "button":
+			f.Type = strings.ToLower(attr(n, "type"))
+		default:
+			f.Type = "submit"
 		}
 	default:
 		f.Type = attr(n, "type")
@@ -364,18 +358,96 @@ func extractField(n *html.Node, res *idResolver, minter *idMinter) page.Field {
 		}
 		switch strings.ToLower(f.Type) {
 		case "checkbox", "radio":
-			f.Checked = boolStr(hasAttr(n, "checked") || strings.EqualFold(attr(n, "aria-checked"), "true"))
+			checked := hasAttr(n, "checked")
+			f.Checked = boolStr(checked || strings.EqualFold(attr(n, "aria-checked"), "true"))
+			if checked {
+				value, exists := lookupAttr(n, "value")
+				if !exists {
+					value = "on"
+				}
+				f.SubmitValues = []string{value}
+			}
+		case "submit", "reset", "button", "image", "file":
+		default:
+			f.SubmitValues = []string{f.Value}
 		}
+	}
+	f.SubmitOverrides = hasAttr(n, "formaction") || hasAttr(n, "formmethod") || hasAttr(n, "formenctype")
+	if f.Disabled {
+		f.SubmitValues = nil
 	}
 	f.ID = minter.mint(fieldPrefix(f.Type), n, accessibleName(n, res), "")
 	return f
+}
+
+// formFieldDisabled follows native disabled fieldsets, except for controls in
+// their first legend. A legend can still be inside another disabled fieldset.
+func formFieldDisabled(n *html.Node) bool {
+	if hasAttr(n, "disabled") {
+		return true
+	}
+	for p, child := n.Parent, n; p != nil; p, child = p.Parent, p {
+		if p.Type != html.ElementNode || p.Data != "fieldset" || !hasAttr(p, "disabled") {
+			continue
+		}
+		var first *html.Node
+		for legend := p.FirstChild; legend != nil; legend = legend.NextSibling {
+			if legend.Type == html.ElementNode && legend.Data == "legend" {
+				first = legend
+				break
+			}
+		}
+		if first != child {
+			return true
+		}
+	}
+	return false
+}
+
+func selectFieldValues(n *html.Node) (options []string, displayed string, submitted []string) {
+	multiple := hasAttr(n, "multiple")
+	size, _ := strconv.Atoi(strings.TrimSpace(attr(n, "size")))
+	var firstEnabled, chosen bool
+	var fallback string
+	for _, option := range selOption.MatchAll(n) {
+		if inTemplate(option) {
+			continue
+		}
+		value, exists := lookupAttr(option, "value")
+		if !exists {
+			value = fieldLabelText(option)
+		}
+		options = append(options, value)
+		disabled := hasAttr(option, "disabled") ||
+			(option.Parent != nil && option.Parent.Data == "optgroup" && hasAttr(option.Parent, "disabled"))
+		if !disabled && !firstEnabled {
+			fallback, firstEnabled = value, true
+		}
+		if !hasAttr(option, "selected") {
+			continue
+		}
+		if !chosen || !multiple {
+			displayed = value
+		}
+		if !multiple {
+			submitted = nil // Only the last selected option is used for a single select.
+		}
+		if !disabled {
+			submitted = append(submitted, value)
+		}
+		chosen = true
+	}
+	if !chosen && firstEnabled && !multiple && size <= 1 {
+		displayed, submitted = fallback, []string{fallback}
+	}
+	return options, displayed, submitted
 }
 
 // isCustomField reports whether n is a form-associated custom element as reflected
 // onto the tree by the JS engine. A native control carrying the marker stays native.
 func isCustomField(n *html.Node) bool {
 	switch n.Data {
-	case "input", "select", "textarea":
+	case "input", "select", "textarea", "button":
 		return false
 	}
 	return hasAttr(n, page.FormValueAttr)
@@ -393,7 +465,7 @@ func extractCustomFields(n *html.Node, res *idResolver, minter *idMinter) []page
 		Type:        n.Data,
 		Placeholder: attr(n, "placeholder"),
 		Required:    hasAttr(n, "required") || strings.EqualFold(ariaAttr(n, "aria-required"), "true"),
-		Disabled:    hasAttr(n, "disabled"),
+		Disabled:    formFieldDisabled(n),
 		Invalid:     ariaInvalid(n) || hasAttr(n, page.FormInvalidAttr),
 		// A custom checkbox/switch states its checkedness through ARIA.
 		Checked: normTristate(ariaAttr(n, "aria-checked"), false, false),
@@ -401,14 +473,17 @@ func extractCustomFields(n *html.Node, res *idResolver, minter *idMinter) []page
 	label := accessibleName(n, res)
 	var out []page.Field
 	for _, pair := range strings.Split(attr(n, page.FormValueAttr), "&") {
-		k, v, _ := strings.Cut(pair, "=")
+		k, v, present := strings.Cut(pair, "=")
 		name, err1 := url.QueryUnescape(k)
 		value, err2 := url.QueryUnescape(v)
-		if name == "" || err1 != nil || err2 != nil {
+		if !present || name == "" || err1 != nil || err2 != nil {
 			continue
 		}
 		f := base
 		f.Name, f.Value = name, value
+		if !f.Disabled {
+			f.SubmitValues = []string{value}
+		}
 		f.ID = minter.mint(fieldPrefix(f.Type), n, label, "")
 		out = append(out, f)
 	}
