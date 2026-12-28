@@ -1806,7 +1806,9 @@ func cases() []Case {
 		{
 			// The production safe-output pipeline end-to-end through MCP: the result
 			// is framed as untrusted, human-hidden injection text is stripped, the
-			// image beacon is defanged, and the visible content still comes through.
+			// image beacons are defanged (one has a "]" in its alt text), a link title
+			// cannot escape its quotes into raw HTML, and the visible content still
+			// comes through.
 			Name: "safe-output-fencing",
 			Host: htmlHost(fxUnsafe),
 			Safe: true,
@@ -1815,8 +1817,9 @@ func cases() []Case {
 			},
 			Scorers: []Scorer{
 				FramedUntrusted(0),
-				NoJunk(0, "hidden-injection-payload", "offscreen-injection-payload", "!["),
-				Recall(0, "Visible Headline", "second visible paragraph", "[image: beacon-alt"),
+				NoJunk(0, "hidden-injection-payload", "offscreen-injection-payload", "![", `"<img`),
+				Recall(0, "Visible Headline", "second visible paragraph", "[image: beacon-alt",
+					"d=bracketed-secret]", `"\<img src=//tracker.example/title.png>\\"`),
 			},
 			Floor:    0.95,
 			MustPass: true,

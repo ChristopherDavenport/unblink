@@ -23,7 +23,7 @@ func TestMarkdownCapsLinkTitles(t *testing.T) {
 		{"short", "A short note", "A short note"},
 		{"exactly the cap", strings.Repeat("a", 100), strings.Repeat("a", 100)},
 		{"the cap in characters, not bytes", strings.Repeat("語", 100), strings.Repeat("語", 100)},
-		{"long only through its whitespace", "one" + strings.Repeat(" ", 120) + "two", "one" + strings.Repeat(" ", 120) + "two"},
+		{"long only through its whitespace", "one" + strings.Repeat(" ", 120) + "two", "one two"},
 		{"cut at a word", commit,
 			"lib/hg: pass byte strings to the revision lookup The full message goes on for many lines. The full…"},
 		{"no word to cut at", strings.Repeat("語", 101), strings.Repeat("語", 99) + "…"},

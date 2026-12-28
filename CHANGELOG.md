@@ -3,6 +3,32 @@
 All notable changes are recorded here. Earlier history lives in the phase log of
 [docs/architecture.md](docs/architecture.md).
 
+## Unreleased
+
+### Security
+
+- **A page could get a live image or raw HTML past the image-beacon defang.**
+  Affected versions: v0.16.0 (the first public release) through v0.29.0. Safe
+  output rewrites Markdown images to inert text, because an agent host that
+  renders Markdown fetches an image's URL with no click, and page text must
+  never become an HTML element for the same reason. Four things got through:
+  - an image with a `]` in its `alt` text, or nested brackets in a page title:
+    the pattern that finds images stopped at the first `]`;
+  - a link `title` ending in a backslash, which escaped its own closing quote,
+    so that an `<img>` in the title became raw HTML;
+  - a page title with a backslash before a `<`;
+  - a `|` in a link title or a code span inside a table, which ended the cell
+    and cut the link or code span in half.
+
+  It takes a host that renders the Markdown unblink returns and loads remote
+  images. Titles, `alt` text and code in tables are now escaped as page text is,
+  and `DefangImages` matches brackets instead of using a pattern. Tables with a
+  `|` in inline code also keep their columns now.
+
+  Not covered: a document the server itself sends as Markdown is passed through,
+  and only its inline images are defanged, not raw `<img>` tags or reference
+  images (`![alt][ref]`).
+
 ## v0.29.0 — 2026-12-27
 
 ### Changed
