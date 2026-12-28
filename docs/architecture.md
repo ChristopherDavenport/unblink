@@ -982,10 +982,10 @@ Dependency direction: `page` → capability packages (`fetch`/`ratelimit`/`dom`/
   (`DOMException`, `CharacterData` methods, `dispatchEvent` checks).
 
 - **Module loading — regex-class rewrite, module registry, import map scopes (ADRs 0017, 0018).** ✅
-  v0.24.0 fixed two goja-level gaps that kept Astro/React islands inert. `fixClassRangeHyphen`
-  (`internal/js/regexfix.go`, [ADR 0017](decisions/0017-regex-class-hyphen-rewrite.md)) escapes a
-  `-` that follows a `\s`/`\d`/`\w` shorthand in a character class before compile; upstream goja
-  has since fixed the rejection and the rewrite is retained as a no-op (see the ADR's note). A
+  v0.24.0 fixed two goja-level gaps that kept Astro/React islands inert. A source rewrite
+  ([ADR 0017](decisions/0017-regex-class-hyphen-rewrite.md)) escaped a `-` that follows a
+  `\s`/`\d`/`\w` shorthand in a character class before compile; upstream goja has since fixed
+  the rejection and the rewrite was removed (see the ADR's notes). A
   per-render module-instance registry (`internal/js/moduleregistry.go`,
   [ADR 0018](decisions/0018-module-instance-registry.md)) gives dynamic `import()` module-map
   semantics: each resolved URL is fetched, transformed and evaluated once. After v0.24.0, import

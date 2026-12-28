@@ -1,7 +1,7 @@
 # ADR 0017: rewrite `[\s-…]` regex classes goja rejects, before compile
 
 Date: 2026-07-06
-Status: accepted
+Status: superseded (2026-12-27: rewrite removed, see the last note)
 
 ## Context
 
@@ -87,3 +87,17 @@ literal" and its move to regexp2 for every pattern, so goja at this pin compiles
 `fixClassRangeHyphen` is therefore redundant at the current pin. It is retained: it
 is value-preserving, so it is a no-op against a goja that accepts the idiom, and
 removing it is a separate change. The decision above is unchanged.
+
+## Note (2026-12-27): rewrite removed
+
+Property 1 above is wrong. `\-` is not `-` in a regex body under the `u` flag:
+outside a character class it is an invalid identity escape, a `SyntaxError` in
+every browser. The rewrite is not confined to classes, so it turned `/^\d-\d$/u`
+into `/^\d\-\d$/u`. It was not value-preserving in `String.raw` either.
+
+regexp2 v2.11.0 accepted the invalid escape, which hid this. Later releases
+reject it, as the standard asks, and the bump to v2.18.0 then broke
+`tagesschau.de` in the corpus (0.967 → 0.684) on the date-time format of ajv, a
+widely bundled JSON validator. goja compiles the original idiom by itself (see
+the note above), so `fixClassRangeHyphen` is gone and page source reaches goja
+unedited. The regression tests for the idiom stay (`regexclass_test.go`).

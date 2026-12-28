@@ -6,11 +6,10 @@ import (
 )
 
 // A regex character class with a hyphen right after a \s/\d/\w shorthand — e.g.
-// the ubiquitous camelCase/slugify helper /[\s-_]+/ — is valid ECMAScript but
-// goja rejects it at compile time ("invalid character class range"), which used
-// to abort the whole enclosing script/module and silently break SPA hydration.
-// The engine now escapes that hyphen before compiling (see fixClassRangeHyphen),
-// so the script runs. These assert it end-to-end on the classic and module paths.
+// the ubiquitous camelCase/slugify helper /[\s-_]+/ — is valid ECMAScript.
+// goja once rejected it at compile time, which aborted the whole enclosing
+// script or module and silently broke SPA hydration (ADR 0017). These assert it
+// end-to-end on the classic and module paths.
 
 func TestShorthandHyphenRegexClassicScript(t *testing.T) {
 	out := renderWith(t, `<html><body><div id="out">x</div>
@@ -27,8 +26,7 @@ func TestShorthandHyphenRegexClassicScript(t *testing.T) {
 
 // The poe.ninja failure path: the offending regex lived in a dynamically
 // imported cross-origin module. This mirrors it — a classic script import()s a
-// module whose body contains /[\s-_]/, then calls its export. Pre-fix the module
-// failed to compile and the import rejected; post-fix it resolves and runs.
+// module whose body contains /[\s-_]/, then calls its export.
 func TestShorthandHyphenRegexDynamicImport(t *testing.T) {
 	tr := &stubTransport{routes: map[string]string{
 		"/slug.mjs": `export const camel = (s) => s.replace(/^([A-Z])|[\s-_]+(\w)/g, (t,n,r) => r ? r.toUpperCase() : n.toLowerCase());`,
@@ -41,5 +39,21 @@ func TestShorthandHyphenRegexDynamicImport(t *testing.T) {
 		</script></body></html>`, tr)
 	if !strings.Contains(out, "fooBarBazQux") {
 		t.Errorf("dynamically imported module with /[\\s-_]/ regex did not run to completion\n--- output ---\n%s", out)
+	}
+}
+
+// Page source reaches goja unedited. A source rewrite once turned every \d-
+// into \d\-; outside a character class that is a syntax error under the u flag,
+// so ajv's date-time format, compiled by the bundle at load, took the whole
+// script with it.
+func TestShorthandHyphenUnderUnicodeFlag(t *testing.T) {
+	const ajv = `^\d\d\d\d-[0-1]\d-[0-3]\d[t\s](?:[0-2]\d:[0-5]\d:[0-5]\d|23:59:60)(?:\.\d+)?(?:z|[+-]\d\d(?::?\d\d)?)$`
+	out := renderWith(t, `<html><body><div id="out">x</div><script>
+		var lit = /`+ajv+`/iu, s = '2026-12-27T19:43:57Z';
+		document.getElementById('out').textContent = [lit.test(s), new RegExp(lit.source, 'iu').test(s), lit.test('nope'),
+			String.raw`+"`\\d-`"+`.length].join();
+		</script></body></html>`, nil)
+	if !strings.Contains(out, ">true,true,false,3<") {
+		t.Errorf("unicode-flag regex did not compile and match, or source was rewritten:\n%s", out)
 	}
 }

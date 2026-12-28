@@ -28,8 +28,9 @@ worst of two `make corpus` replays (`CORPUS_REPEAT=2`, the same captures),
 on main at v0.27.0 and on the corpus-gaps stack of 2026-11-28 respectively.
 The `after` column uses the new scorer (bare URLs the page displays are
 kept), so a change in it is partly the scorer's. Budget-bound pages
-(`discourse-meta`, `github-repo`) move with the machine's speed: re-run main
-beside the stack before reading a change in them.
+(`discourse-meta`) move with the machine's speed: re-run main beside the
+stack before reading a change in them. `github-repo`'s `after` is from
+2026-12-27, with regexp2 v2.18.0.
 
 | page | run 4 | before | after | bucket after | status |
 |---|---|---|---|---|---|
@@ -45,7 +46,7 @@ beside the stack before reading a change in them.
 | caniuse-grid | 0.739 | 0.739 | 0.959 | pass | fixed: object listeners, upgrade on clone |
 | vue-realworld | 0.812 | 0.812 | 0.977 | pass | fixed: list items inside a link |
 | angular-home | 0.724 | 0.724 | 0.724 | b | ceiling: WebAssembly, `aria-hidden` |
-| github-repo | 0.681 | 0.695 | 0.46–0.77 | ? | budget: regexp2 `/i` compile cost (upstream); ceiling: oracle, `aria-hidden` |
+| github-repo | 0.681 | 0.695 | 0.811 | ? | fixed: regexp2 `/i` compile cost; ceiling: oracle, `aria-hidden` |
 | bundlephobia-react | 0.709 | 0.709 | 0.880 | pass | fixed: touching buttons separated |
 | hn-algolia | 0.709 | 0.709 | 0.988 | pass | fixed: scorer kept displayed URLs |
 | htmx-lazy-load | 0.804 | 0.804 | 0.990 | pass | fixed: timers inside the budget pulled in, in virtual time |
@@ -95,16 +96,16 @@ Removing it needs its own corpus run (pages await `serviceWorker.ready`).
 
 ## Upstream fixes waiting
 
-Both fixes are ready on branches in forks, with no upstream PR opened yet.
-Adopting one means an upstream PR, then a reviewed version bump under ADR
+The fix is ready on a branch in a fork, with no upstream PR opened yet.
+Adopting it means an upstream PR, then a reviewed version bump under ADR
 0002. A `replace` directive is not allowed: it would break
-`go install <module>@version`. Each branch carries a regression benchmark, and
-the dependency's own test suite passes on it.
+`go install <module>@version`. The branch carries a regression benchmark, and
+the dependency's own test suite passes on it. (The regexp2 `/i` cost that was
+also listed here is fixed upstream and adopted: see `github-repo`.)
 
 | dependency | branch | what it fixes | what it would solve here |
 |---|---|---|---|
 | `github.com/dop251/goja` | [ChristopherDavenport/goja `fix/weakmap-per-map-cleanup`](https://github.com/ChristopherDavenport/goja/tree/fix/weakmap-per-map-cleanup) (2d31bf9, on upstream `516d13c`) | WeakMap operations cost in proportion to the neighbouring maps' entries | `discourse-meta` 0.23–0.76 between runs → 0.979 on 4 of 4 runs |
-| `github.com/dlclark/regexp2/v2` | [ChristopherDavenport/regexp2 `fix/ignorecase-fold-table`](https://github.com/ChristopherDavenport/regexp2/tree/fix/ignorecase-fold-table) (b5fd1d8, on upstream `c549261`) | compiling an `/i` class visits every rune of its ranges | `github-repo` render 5.6 s → 1.35 s, out of the budget; recall 0.695 → 0.733 under the old scorer, about 0.81 with the current one; 8% of `owid-life-expectancy`'s render CPU |
 
 - **goja WeakMap.** `(*weakMap).get/set/has/remove` call `weak.Make(wm)` on
   every operation, and `set` adds one `runtime.AddCleanup` per entry. Both
@@ -119,19 +120,6 @@ the dependency's own test suite passes on it.
   520 µs to 1.4 µs per probe. To adopt: open the PR against `dop251/goja`,
   and once it is merged bump the pseudo-version pin in `go.mod` as its own
   reviewed change (ADR 0002).
-- **regexp2 case-insensitive classes.** For an `IgnoreCase` pattern,
-  `(*CharSet).addCaseEquivalences` called `tryFindCaseEquivalences` for every
-  rune of every class range, so `.`, `\S` or a negated class cost 10–40 ms to
-  compile. GitHub's router compiles `new RegExp("^/blob/([^\\/]+)…", "i")` and
-  its siblings about 500 times per render, about 5.9 s in all. The branch
-  visits only the runes whose simple fold is not themselves, from a table
-  built once per process; the result is identical, since
-  `tryFindCaseEquivalences` returns nothing for any other rune.
-  `BenchmarkCompileIgnoreCaseNegatedClass` goes from 10.5 ms to 0.24 ms. The
-  loop is the same in v2.11.0, our version, and v2.13.3. To adopt: open the PR
-  against `dlclark/regexp2`, and once it is in a release bump the indirect
-  `github.com/dlclark/regexp2/v2` requirement. goja takes regexp2 as a
-  dependency, so no goja change is needed.
 
 ## Harness work open
 
@@ -322,19 +310,25 @@ the dependency's own test suite passes on it.
   0.727 fits the same two losses.
 - Now in bucket b (the harness counts WebAssembly as a non-goal).
 
-### github-repo: budget (upstream), ceiling
+### github-repo: fixed (speed), ceiling
 
 - Class: engine gap (speed) plus oracle artefacts. The sidebar (releases,
-  contributors, languages) stays empty because the render hits the budget
-  compiling `/i` regexes (see regexp2 above). `CORPUS_JS_TIMEOUT=20s`
-  renders it.
+  contributors, languages) stayed empty because the render hit the budget
+  compiling `/i` regexes: regexp2 visited every rune of a class to add its
+  case variants, 10–40 ms a pattern, and GitHub's router compiles about 500.
+  Upstream bounded the walk to the runes that fold (dlclark/regexp2#148) and
+  later releases made it cheaper still.
 - Ceiling: `innerText` runs the file table's cells together ("apiapi:
   promote …"), about 60 shingles no cell-separating tool can match. That is
   likely why Charlotte scores 0.5. The counters are `aria-hidden` (about
   12).
 - The scorer used to drop the repository's displayed homepage URL (fixed in
-  `corpus-gaps/scorer-visible-urls`, 0.695 → 0.774). With the regexp2 fix
-  as well: 0.811.
+  `corpus-gaps/scorer-visible-urls`, 0.695 → 0.774).
+- History: 2026-12-27, regexp2 v2.11.0 → v2.18.0: 0.537 → 0.811 with main
+  re-run beside it, render out of the budget (5.6 s → 2.5 s). The output
+  grows from 12.5 kB to 33 kB: the file table now has its last commits, and
+  each commit link carries the whole commit message as its title, which the
+  scorer counts as junk (precision 0.89 → 0.33).
 
 ### bundlephobia-react: fixed
 

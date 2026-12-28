@@ -10,10 +10,9 @@ import (
 // (testdata/frameworks/astro-island-runtime.js) upgrades a pre-existing
 // <astro-island>, whose start() dynamically import()s a cross-origin renderer +
 // component and mounts a React root. The component's render calls a camelCase
-// helper built on /^([A-Z])|[\s-_]+(\w)/g — the exact regex idiom goja rejects
-// unless fixClassRangeHyphen escapes it. So this is both the end-to-end proof
-// that unblink renders Astro islands and a regression guard that the regex fix
-// holds inside the real hydration machinery. (poe.ninja is the field example.)
+// helper built on /^([A-Z])|[\s-_]+(\w)/g — a regex idiom goja once
+// rejected (ADR 0017). So this is both the end-to-end proof that unblink renders
+// Astro islands and a guard on that idiom inside the real hydration machinery. (poe.ninja is the field example.)
 func TestAstroIslandClientOnly(t *testing.T) {
 	runtime := loadBundle(t, "astro-island-runtime.js")
 
@@ -25,7 +24,7 @@ func TestAstroIslandClientOnly(t *testing.T) {
 	// fetches from the mount so a failure is also visible in diagnostics. It uses
 	// a plain string render rather than a React root on purpose: React-via-dynamic-
 	// import mount timing is covered elsewhere, and this test's job is the island
-	// machinery + the regex fix, not the framework.
+	// machinery + the regex idiom, not the framework.
 	const renderer = `export default (element) => (Component, props) => {
 		fetch('/hit/widget');
 		element.textContent = Component(props);
@@ -51,7 +50,7 @@ func TestAstroIslandClientOnly(t *testing.T) {
 	out, diag := renderApp(t, page, routes)
 
 	// The camelCased marker only appears if the component module imported and
-	// compiled (regex fix applied) and the renderer wrote into the island.
+	// compiled and the renderer wrote into the island.
 	if !strings.Contains(out, "fooBarBazQux") {
 		fired := false
 		for _, r := range diag.Requests {

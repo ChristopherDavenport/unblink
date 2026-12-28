@@ -5,8 +5,24 @@ All notable changes are recorded here. Earlier history lives in the phase log of
 
 ## Unreleased
 
+### Changed
+
+- **regexp2 v2.11.0 → v2.18.0: case-insensitive regexes compile about 350×
+  faster.** goja compiles page regexes with regexp2, which visited every rune
+  of a character class to look for case variants, about 25 ms for a class like
+  `[^/]`. GitHub's router compiles hundreds of those per page, so repository
+  pages ran out of render budget. The `github-repo` corpus page now finishes
+  (5.6 s → 2.5 s, recall 0.537 → 0.811), and the whole corpus reads in 143 s
+  instead of about 197 s.
+
 ### Fixed
 
+- **`\d-` in a regex with the `u` flag was made a syntax error.** The engine
+  rewrote a hyphen after `\s`, `\d` or `\w` to `\-` in all page source, to work
+  around a goja bug since fixed upstream. Outside a character class that escape
+  is invalid under the `u` flag. The older regexp2 accepted it; the new one does
+  not, and scripts carrying ajv's date-time format failed to load. The rewrite
+  is gone ([ADR 0017](docs/decisions/0017-regex-class-hyphen-rewrite.md)).
 - **A `go install` build told MCP clients it had no version.** The server's
   `serverInfo.version` came from the release-only `-ldflags` override, so a
   binary built with `go install …@vX.Y.Z` reported an empty version while
