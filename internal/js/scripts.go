@@ -155,6 +155,9 @@ func (b *bridge) loadExternalScript(n *html.Node, src string) {
 	b.pending.Add(1)
 	keep := b.acquireKeepalive()
 	loaded := b.delayLoad()
+	if abs, err := b.resolveURL(src); err == nil {
+		b.blobs.claim(abs) // pages revoke a blob: script URL right after inserting it
+	}
 	integrity := ""
 	if b.sriEnabled {
 		integrity = getAttr(n, "integrity")

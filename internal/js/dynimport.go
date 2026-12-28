@@ -64,6 +64,8 @@ func (b *bridge) importPromise(referrer, spec string) goja.Value {
 		return vm.ToValue(promise)
 	}
 
+	b.blobs.claim(abs) // the page may revoke a blob: URL before the load below reads it
+
 	b.pending.Add(1) // off-loop instantiate in flight; bracketed by the keepalive window
 	keep := b.acquireKeepalive()
 	go func() {

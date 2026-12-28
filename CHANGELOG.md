@@ -12,6 +12,26 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   binary built with `go install …@vX.Y.Z` reported an empty version while
   `--version` printed the right one. Both now come from the same lookup: the
   override when set, else the module version in the build info.
+- **UTF-8 scripts and JSON served without a charset were read as
+  windows-1252.** The encoding of an undeclared body was guessed from its first
+  1024 bytes, and pure ASCII there meant windows-1252. A minified bundle or an
+  API response is often ASCII for far longer than that, so its later strings
+  turned to mojibake, and a non-ASCII identifier became a syntax error that
+  took down every module importing the file (alphaxiv.org's entry module, a
+  chunk shared by most of GitHub's). A body that is valid UTF-8 as a whole is
+  now read as UTF-8; a declared charset still wins. Pages whose scripts used to
+  fail this way now run them, and so can take longer to render.
+- **A burst of `fetch error … context canceled` warnings after a read.** Module
+  preloads the page never imported stayed queued when its render settled, and
+  each one was then requested under the finished call's cancelled context and
+  logged. The render now cancels its own network when it returns and drops the
+  queue, and a request its caller cancelled is logged at debug.
+- **`blob:` and `data:` URLs in page JS went to the HTTP client.**
+  `URL.createObjectURL` returned one constant string, and fetching it failed
+  with `unsupported protocol scheme "blob"`. Object URLs are now real: unique,
+  revocable, and answered from memory for `fetch`, `XMLHttpRequest`, inserted
+  scripts and `import()`, under the same CSP rules as a browser. `fetch` and
+  `XMLHttpRequest` of a `data:` URL are answered locally as well.
 
 ## v0.28.0 — 2026-11-28
 

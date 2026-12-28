@@ -90,6 +90,18 @@ func (b *bridge) fetchPromise(method, rawURL string, headers map[string]string, 
 		return vm.ToValue(promise)
 	}
 
+	// data: and blob: URLs hold their bytes in this process: settled right here, with
+	// no request and so no pending bracket. It is also what lets a page revoke a blob
+	// URL as soon as fetch() has returned.
+	if isLocalURL(abs) {
+		if res, lerr := b.localFetch(method, abs); lerr != nil {
+			_ = reject(vm.ToValue(lerr.Error()))
+		} else {
+			_ = resolve(b.responseObject(res, "basic"))
+		}
+		return vm.ToValue(promise)
+	}
+
 	b.pending.Add(1) // off-loop request in flight; bracketed by the keepalive window
 	keep := b.acquireKeepalive()
 	// budgetCtx is bounded by the render budget; ctx additionally by the caller's

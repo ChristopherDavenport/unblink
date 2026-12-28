@@ -1,10 +1,13 @@
 package js
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -31,8 +34,8 @@ import (
 //     transport's download budget, so a page cannot use megabytes of inline
 //     data: scripts to run more code than --js-max-bytes allows over the network.
 //
-// blob: URLs are a different mechanism (a registry of in-memory Blobs keyed by
-// an origin-scoped URL) and are not handled here.
+// fetch() and XMLHttpRequest of a data: URL are answered locally too
+// (localFetch). blob: URLs name a registry of in-memory Blobs: see bloburl.go.
 
 var errDataURL = errors.New("malformed data: URL")
 
@@ -149,19 +152,62 @@ func (t *extResourceTransport) ChargeBytes(n int64) error { return chargeBytes(t
 // scriptDo performs the GET for a script or module source at abs. It is the
 // one place the script-loading paths reach the network: parser-inserted and
 // script-inserted classic scripts, module entries and their dependencies,
-// dynamic import(), and the preload/modulepreload warmers. A data: URL is
-// answered locally (see the file comment); anything else goes to the transport
-// unchanged.
+// dynamic import(), and the preload/modulepreload warmers. A data: or blob: URL
+// is answered locally (see the file comment and bloburl.go); anything else goes to
+// the transport unchanged.
 func (b *bridge) scriptDo(ctx context.Context, abs string) (*Response, error) {
-	if !isDataURL(abs) {
+	if !isLocalURL(abs) {
 		return b.transport.Do(ctx, "GET", abs, nil, nil)
 	}
-	body, mime, err := decodeDataURL(abs)
+	res, err := b.localResponse(abs, true)
 	if err != nil {
 		return nil, err
 	}
-	if err := chargeBytes(b.transport, int64(len(body))); err != nil {
+	if err := chargeBytes(b.transport, int64(len(res.Body))); err != nil {
 		return nil, err
 	}
+	return res, nil
+}
+
+// isLocalURL reports whether u carries or names its bytes in this process, so
+// that loading it involves no network.
+func isLocalURL(u string) bool { return isDataURL(u) || isBlobURL(u) }
+
+// localResponse answers a data: or blob: URL. The body may alias the blob store:
+// callers that hand it to page JS must copy it (localFetch). script says the
+// bytes are wanted by a script load (see blobStore.get).
+func (b *bridge) localResponse(abs string, script bool) (*Response, error) {
+	var body []byte
+	var mime string
+	if isBlobURL(abs) {
+		var ok bool
+		if body, mime, ok = b.blobs.get(abs, script); !ok {
+			return nil, errBlobURL
+		}
+	} else {
+		var err error
+		if body, mime, err = decodeDataURL(abs); err != nil {
+			return nil, err
+		}
+	}
 	return &Response{Status: 200, Headers: map[string]string{"content-type": mime}, Body: body, Raw: body, FinalURL: abs}, nil
+}
+
+// localFetch answers fetch()/XMLHttpRequest for a data: or blob: URL.
+func (b *bridge) localFetch(method, abs string) (*Response, error) {
+	if isBlobURL(abs) && method != "GET" {
+		return nil, fmt.Errorf("fetch: a blob: URL does not support method %q", method)
+	}
+	res, err := b.localResponse(abs, false)
+	if err != nil {
+		return nil, fmt.Errorf("fetch: %w", err)
+	}
+	// The response object wraps these bytes in an ArrayBuffer the page can write to.
+	res.Body = bytes.Clone(res.Body)
+	res.Raw = res.Body
+	res.Headers["content-length"] = strconv.Itoa(len(res.Body))
+	if method == "HEAD" {
+		res.Body, res.Raw = nil, nil
+	}
+	return res, nil
 }
