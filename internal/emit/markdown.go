@@ -35,7 +35,7 @@ var mdConverter = converter.NewConverter(
 			table.WithSkipEmptyRows(true),
 			table.WithCellPaddingBehavior(table.CellPaddingBehaviorMinimal),
 		),
-		literalText{}),
+		literalText{}, capLinkTitles{}),
 )
 
 // mdImage matches a Markdown inline image: ![alt](url) with an optional title.

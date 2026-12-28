@@ -450,6 +450,11 @@ Dependency direction: `page` → capability packages (`fetch`/`ratelimit`/`dom`/
     paragraphs, with touching cells kept apart by `dom.SeparateInlineSiblings`.
     Undeclared layout tables with single-line cells do come out as grids (Hacker
     News); that reads no worse than before and keeps each row's cells together.
+  - **Link titles are capped (`internal/emit/linktitle.go`).** The converter
+    writes a link's `title` out in full. GitHub's file tables put each commit's
+    whole message in one, which was over 40% of a repository page's Markdown. A
+    title over 100 characters is cut at a word and ends in `…`, on the
+    converter's own parsed copy of the article.
   - **A closed `<details>` is kept and marked (`dom.MarkCollapsedDetails`).** Its
     summary gets a leading `▸ `, and its content follows as before. This is
     deliberately different from the hidden rules (`dom.IsHidden`: `hidden`,

@@ -30,7 +30,7 @@ The `after` column uses the new scorer (bare URLs the page displays are
 kept), so a change in it is partly the scorer's. Budget-bound pages
 (`discourse-meta`) move with the machine's speed: re-run main beside the
 stack before reading a change in them. `github-repo`'s `after` is from
-2026-12-27, with regexp2 v2.18.0.
+2026-12-27, with regexp2 v2.18.0 and capped link titles.
 
 | page | run 4 | before | after | bucket after | status |
 |---|---|---|---|---|---|
@@ -46,7 +46,7 @@ stack before reading a change in them. `github-repo`'s `after` is from
 | caniuse-grid | 0.739 | 0.739 | 0.959 | pass | fixed: object listeners, upgrade on clone |
 | vue-realworld | 0.812 | 0.812 | 0.977 | pass | fixed: list items inside a link |
 | angular-home | 0.724 | 0.724 | 0.724 | b | ceiling: WebAssembly, `aria-hidden` |
-| github-repo | 0.681 | 0.695 | 0.811 | ? | fixed: regexp2 `/i` compile cost; ceiling: oracle, `aria-hidden` |
+| github-repo | 0.681 | 0.695 | 0.823 | ? | fixed: regexp2 `/i` compile cost; ceiling: oracle, `aria-hidden` |
 | bundlephobia-react | 0.709 | 0.709 | 0.880 | pass | fixed: touching buttons separated |
 | hn-algolia | 0.709 | 0.709 | 0.988 | pass | fixed: scorer kept displayed URLs |
 | htmx-lazy-load | 0.804 | 0.804 | 0.990 | pass | fixed: timers inside the budget pulled in, in virtual time |
@@ -328,7 +328,8 @@ also listed here is fixed upstream and adopted: see `github-repo`.)
   re-run beside it, render out of the budget (5.6 s → 2.5 s). The output
   grows from 12.5 kB to 33 kB: the file table now has its last commits, and
   each commit link carries the whole commit message as its title, which the
-  scorer counts as junk (precision 0.89 → 0.33).
+  scorer counts as junk (precision 0.89 → 0.33). Link titles are now capped at
+  100 characters (`emit/linktitle.go`): 19 kB, precision 0.83, recall 0.823.
 
 ### bundlephobia-react: fixed
 

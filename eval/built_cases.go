@@ -581,6 +581,8 @@ func builtCases() []Case {
 					"Kept paragraph beside the removed ones",
 				),
 				NotRecall(0, "Removed by the hidden property", "Removed by a style display write", "inner concealed"),
+				// A link title is a tooltip: capped, not emitted as a document.
+				Recall(0, "[Mill ledger]("), NotRecall(0, "Tooltip tail marker"),
 				FramedUntrusted(0),
 			},
 			Floor:    0.99,

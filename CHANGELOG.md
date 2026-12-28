@@ -14,6 +14,10 @@ All notable changes are recorded here. Earlier history lives in the phase log of
   pages ran out of render budget. The `github-repo` corpus page now finishes
   (5.6 s → 2.5 s, recall 0.537 → 0.811), and the whole corpus reads in 143 s
   instead of about 197 s.
+- **Link titles in Markdown are capped at 100 characters.** A longer `title` is
+  cut at a word and ends in `…`. GitHub's file tables put each commit's whole
+  message in its link's title, beside a link text that is already the first
+  line. On the `github-repo` corpus page the full read goes from 33 kB to 19 kB.
 
 ### Fixed
 
