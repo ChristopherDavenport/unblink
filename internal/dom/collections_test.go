@@ -3,8 +3,8 @@ package dom_test
 import (
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/dom"
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/dom"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // collFields turns a detected collection's schema back into dom.Records input, so

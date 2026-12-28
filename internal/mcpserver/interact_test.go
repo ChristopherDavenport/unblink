@@ -12,7 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
 )
 
 // interact's wait_for/wait_text/wait_timeout reach the browser, and wait_met

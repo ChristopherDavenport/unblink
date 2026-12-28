@@ -11,7 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
 )
 
 // mcpClient serves body over HTTP and returns a tool caller connected to a JS

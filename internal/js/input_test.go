@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // recorderPage wraps body with a window-capture recorder: every listed event

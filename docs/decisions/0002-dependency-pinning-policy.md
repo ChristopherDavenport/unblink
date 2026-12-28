@@ -30,7 +30,7 @@ Several load-bearing dependencies cannot be pinned to semver releases:
    independently of the origin host; no vendoring is required for
    availability alone.
 4. **Vendor only on failure.** If an upstream disappears or a needed fix stops
-   landing, vendor the module (or fork under `christopherdavenport/`) at that
+   landing, vendor the module (or fork under `ChristopherDavenport/`) at that
    point — not preemptively.
 
 ## Consequences

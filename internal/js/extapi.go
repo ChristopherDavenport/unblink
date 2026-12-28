@@ -3,7 +3,7 @@ package js
 import (
 	"encoding/json"
 
-	"github.com/christopherdavenport/unblink/internal/webext"
+	"github.com/ChristopherDavenport/unblink/internal/webext"
 	"github.com/dop251/goja"
 )
 

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
 )
 
 // signupPage is a script-rendered signup form: the plan <select> appears only

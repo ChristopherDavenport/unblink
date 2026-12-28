@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
 )
 
 // inputPage serves a page that mirrors its controls into an <h2 id="state">

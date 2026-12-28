@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // Each requested navigation is reported, even to the URL a previous request

@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/dom"
+	"github.com/ChristopherDavenport/unblink/internal/dom"
 )
 
 // Each element holding text of its own is one block, whitespace-collapsed;

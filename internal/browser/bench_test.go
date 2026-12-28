@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
 )
 
 // benchFixtureServer serves the longread fixture as HTML on every path, so

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/corpus"
+	"github.com/ChristopherDavenport/unblink/corpus"
 )
 
 // TestCharlotteReadable: fidelity is scored on the decoded text of a Charlotte

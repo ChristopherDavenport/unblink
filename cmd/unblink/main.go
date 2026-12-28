@@ -15,9 +15,9 @@ import (
 	"runtime/debug"
 	"strings"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
-	"github.com/christopherdavenport/unblink/internal/mcpserver"
-	"github.com/christopherdavenport/unblink/internal/search"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/mcpserver"
+	"github.com/ChristopherDavenport/unblink/internal/search"
 )
 
 // stringSliceFlag collects a repeatable string flag (e.g. --extension a --extension b).

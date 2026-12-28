@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // errTransport fails every request, for exercising the failed-subrequest counter.

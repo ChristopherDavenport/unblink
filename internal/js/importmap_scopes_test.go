@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // Import map "scopes" (HTML Standard, "resolve a module specifier"): a bare

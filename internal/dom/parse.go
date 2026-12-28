@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // Parse parses p.Raw into the canonical document tree, filling p.Doc.

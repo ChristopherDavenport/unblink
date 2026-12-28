@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/fetch"
-	"github.com/christopherdavenport/unblink/internal/js"
-	"github.com/christopherdavenport/unblink/internal/page"
-	"github.com/christopherdavenport/unblink/internal/session"
+	"github.com/ChristopherDavenport/unblink/internal/fetch"
+	"github.com/ChristopherDavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/session"
 )
 
 func newClient(session.Config) (*fetch.Client, error) { return fetch.New() }

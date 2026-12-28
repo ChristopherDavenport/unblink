@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
 )
 
 // TestRenderStatusTextIsServerReasonPhrase drives the real transport end to

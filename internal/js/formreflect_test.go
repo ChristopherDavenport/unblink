@@ -12,8 +12,8 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/christopherdavenport/unblink/internal/js"
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // Regression tests for the form-associated reflection: the stamped form owner, the

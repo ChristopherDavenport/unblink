@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/js"
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // The rest of ElementInternals: form="id" association, the :state() selector, and

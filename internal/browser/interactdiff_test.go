@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
 )
 
 const diffPage = `<html><body><main><h1>Shop</h1>

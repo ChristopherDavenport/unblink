@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/dom"
-	"github.com/christopherdavenport/unblink/internal/emit"
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/dom"
+	"github.com/ChristopherDavenport/unblink/internal/emit"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 	"golang.org/x/net/html"
 )
 

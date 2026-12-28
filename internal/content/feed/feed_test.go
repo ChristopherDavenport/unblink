@@ -9,7 +9,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/christopherdavenport/unblink/internal/content/feed"
+	"github.com/ChristopherDavenport/unblink/internal/content/feed"
 )
 
 func fixture(t testing.TB, name string) []byte {

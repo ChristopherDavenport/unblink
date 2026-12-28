@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/sitemap"
+	"github.com/ChristopherDavenport/unblink/internal/sitemap"
 )
 
 const urlsetXML = `<?xml version="1.0" encoding="UTF-8"?>

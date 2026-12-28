@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/dom"
+	"github.com/ChristopherDavenport/unblink/internal/dom"
 )
 
 // Declarative Shadow DOM (<template shadowrootmode>) is inert inside a <template> on the

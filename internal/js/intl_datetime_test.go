@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // evalLines runs each expression in a page and returns "expr => value" lines.

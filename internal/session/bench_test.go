@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/fetch"
-	"github.com/christopherdavenport/unblink/internal/session"
+	"github.com/ChristopherDavenport/unblink/internal/fetch"
+	"github.com/ChristopherDavenport/unblink/internal/session"
 )
 
 // BenchmarkManagerGetOrCreate measures the per-lookup cost with a well-populated

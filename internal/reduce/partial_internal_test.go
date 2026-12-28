@@ -3,7 +3,7 @@ package reduce
 import (
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/dom"
+	"github.com/ChristopherDavenport/unblink/internal/dom"
 )
 
 // The rule on numbers alone. Sizes are bytes of visible text.

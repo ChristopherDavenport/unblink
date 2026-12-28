@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // The memo is tied to its cache entry by pointer identity: a replaced page

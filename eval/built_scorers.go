@@ -7,8 +7,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // Scorers for the built-from-source framework fixtures (built_cases.go). They

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // A read() on an open, empty stream stays pending until the producer enqueues —

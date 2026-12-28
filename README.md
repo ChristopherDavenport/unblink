@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/ChristopherDavenport/unblink/actions/workflows/ci.yml/badge.svg)](https://github.com/ChristopherDavenport/unblink/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/ChristopherDavenport/unblink)](https://github.com/ChristopherDavenport/unblink/releases)
-[![Go Reference](https://pkg.go.dev/badge/github.com/christopherdavenport/unblink.svg)](https://pkg.go.dev/github.com/christopherdavenport/unblink)
+[![Go Reference](https://pkg.go.dev/badge/github.com/ChristopherDavenport/unblink.svg)](https://pkg.go.dev/github.com/ChristopherDavenport/unblink)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **unblink turns any web page into clean, token-budgeted Markdown for an AI
@@ -125,7 +125,7 @@ global `go env` is left untouched. (If you run `go` directly rather than via
 ## Install
 
 ```sh
-GOTOOLCHAIN=auto go install github.com/christopherdavenport/unblink/cmd/unblink@latest
+GOTOOLCHAIN=auto go install github.com/ChristopherDavenport/unblink/cmd/unblink@latest
 ```
 
 Or run the multi-arch (amd64/arm64) Docker image — no Go toolchain needed:

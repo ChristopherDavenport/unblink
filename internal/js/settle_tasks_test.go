@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // slicedWork is a page that does its work the way a time-slicing scheduler does:

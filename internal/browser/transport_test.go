@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/fetch"
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/fetch"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // fakeRT captures the Cookie header it receives, for the cookieStripper test.

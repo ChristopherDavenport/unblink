@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // A JS bot-check interstitial of the shape Reddit serves: on DOMContentLoaded it

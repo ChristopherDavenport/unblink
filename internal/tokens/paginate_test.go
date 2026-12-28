@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/tokens"
+	"github.com/ChristopherDavenport/unblink/internal/tokens"
 )
 
 func buildMarkdown(blocks int) string {

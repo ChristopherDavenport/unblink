@@ -3,7 +3,7 @@ package dom_test
 import (
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // A form-associated custom element reaches form extraction through the attributes

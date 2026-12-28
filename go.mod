@@ -1,4 +1,4 @@
-module github.com/christopherdavenport/unblink
+module github.com/ChristopherDavenport/unblink
 
 go 1.27.0
 

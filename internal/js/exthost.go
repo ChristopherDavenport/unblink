@@ -4,7 +4,7 @@ import (
 	"net/url"
 	"sync/atomic"
 
-	"github.com/christopherdavenport/unblink/internal/webext"
+	"github.com/ChristopherDavenport/unblink/internal/webext"
 )
 
 // ExtensionHost holds engine-lifetime WebExtension state, shared read-only across

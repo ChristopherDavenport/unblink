@@ -10,7 +10,7 @@ import (
 	"github.com/dop251/goja"
 	"golang.org/x/net/html"
 
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // ElementInternals state that is not form participation, and so applies to every

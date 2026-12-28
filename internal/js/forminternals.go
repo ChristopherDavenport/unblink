@@ -9,7 +9,7 @@ import (
 	"github.com/dop251/goja"
 	"golang.org/x/net/html"
 
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // Form-associated custom elements (HTML Standard §4.13.7 ElementInternals, §4.10.17

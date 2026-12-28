@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/dom"
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/dom"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // FuzzParseExtract throws arbitrary bytes at the full DOM surface that consumes

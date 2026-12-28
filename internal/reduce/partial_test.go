@@ -7,8 +7,8 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/christopherdavenport/unblink/internal/page"
-	"github.com/christopherdavenport/unblink/internal/reduce"
+	"github.com/ChristopherDavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/reduce"
 )
 
 // prose returns n distinct sentences of ordinary article text.

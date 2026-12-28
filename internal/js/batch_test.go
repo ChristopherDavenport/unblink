@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // spaForm reveals each next field 50ms after the previous one gets input — a

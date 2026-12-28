@@ -5,10 +5,10 @@ import (
 	"os"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/dom"
-	"github.com/christopherdavenport/unblink/internal/emit"
-	"github.com/christopherdavenport/unblink/internal/page"
-	"github.com/christopherdavenport/unblink/internal/reduce"
+	"github.com/ChristopherDavenport/unblink/internal/dom"
+	"github.com/ChristopherDavenport/unblink/internal/emit"
+	"github.com/ChristopherDavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/reduce"
 )
 
 // FuzzReduce drives arbitrary markup through both reductions (readability +

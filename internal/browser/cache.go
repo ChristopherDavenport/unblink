@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // staleFactor sets how long past its TTL a cache entry is retained for HTTP

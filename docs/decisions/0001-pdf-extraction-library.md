@@ -69,7 +69,7 @@ The vendoring was originally wired as `require github.com/dslipak/pdf` plus a
 install path: `go install <module>@version` refuses any module whose `go.mod`
 contains `replace` directives (surfaced by the first public-release smoke
 test). The vendored copy is now a plain package of the unblink module —
-imported as `github.com/christopherdavenport/unblink/third_party/pdf`, no
+imported as `github.com/ChristopherDavenport/unblink/third_party/pdf`, no
 nested `go.mod`, no `require`/`replace` — which `go install` accepts.
 
 ## Amendment 3: cooperative cancellation (a fourth patch)

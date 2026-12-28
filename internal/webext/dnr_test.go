@@ -3,7 +3,7 @@ package webext_test
 import (
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/webext"
+	"github.com/ChristopherDavenport/unblink/internal/webext"
 )
 
 // matchRule compiles a single-rule matcher from a ruleset JSON snippet.

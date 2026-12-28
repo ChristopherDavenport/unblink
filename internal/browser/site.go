@@ -11,8 +11,8 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/christopherdavenport/unblink/internal/robots"
-	"github.com/christopherdavenport/unblink/internal/tokens"
+	"github.com/ChristopherDavenport/unblink/internal/robots"
+	"github.com/ChristopherDavenport/unblink/internal/tokens"
 )
 
 // maxRulePatterns caps how many Allow/Disallow patterns the site tool reports, so

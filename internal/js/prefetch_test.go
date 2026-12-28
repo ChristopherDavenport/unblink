@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // routedTransport serves per-URL bodies with per-URL delays and counts every

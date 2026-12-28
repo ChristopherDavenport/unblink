@@ -7,8 +7,8 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/fetch"
-	"github.com/christopherdavenport/unblink/internal/robots"
+	"github.com/ChristopherDavenport/unblink/internal/fetch"
+	"github.com/ChristopherDavenport/unblink/internal/robots"
 )
 
 // Opt-in robots.txt enforcement (--respect-robots, ADR 0020). Off by default:

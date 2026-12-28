@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/webext"
+	"github.com/ChristopherDavenport/unblink/internal/webext"
 )
 
 func TestResourceKind(t *testing.T) {

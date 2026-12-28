@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // concurrencyProbeTransport records the maximum number of simultaneously in-flight

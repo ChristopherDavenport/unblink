@@ -4,7 +4,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/webext"
+	"github.com/ChristopherDavenport/unblink/internal/webext"
 )
 
 func TestSecFetchSite(t *testing.T) {

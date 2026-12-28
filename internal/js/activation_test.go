@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 const submitFmt = `function (e) { return e.type + (e.type === 'submit' ? ':' + (e.submitter ? e.submitter.id : 'none') : '') + '@' + (e.target.id || e.target.nodeName); }`

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
 )
 
 // feedPage serves an infinite list: the page fetches /items?page=N and appends

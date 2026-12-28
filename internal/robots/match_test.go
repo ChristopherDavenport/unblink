@@ -3,7 +3,7 @@ package robots_test
 import (
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/robots"
+	"github.com/ChristopherDavenport/unblink/internal/robots"
 )
 
 // Match reports the deciding rule; MatchNormalized compares after percent-

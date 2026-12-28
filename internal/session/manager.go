@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/fetch"
+	"github.com/ChristopherDavenport/unblink/internal/fetch"
 )
 
 // Defaults for the session manager.

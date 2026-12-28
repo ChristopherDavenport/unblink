@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
 )
 
 // uploadServer serves a multipart form and echoes back what a POST delivered.

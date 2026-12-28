@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/ratelimit"
+	"github.com/ChristopherDavenport/unblink/internal/ratelimit"
 )
 
 func TestPerHostSpacing(t *testing.T) {

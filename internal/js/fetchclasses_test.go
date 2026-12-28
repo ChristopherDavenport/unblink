@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // recordingTransport captures the last request so tests can assert what the

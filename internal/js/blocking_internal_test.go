@@ -5,7 +5,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/webext"
+	"github.com/ChristopherDavenport/unblink/internal/webext"
 )
 
 // stubTransport records whether it was reached and returns a benign response.
