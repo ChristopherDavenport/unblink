@@ -313,7 +313,8 @@ Dependency direction: `page` → capability packages (`fetch`/`ratelimit`/`dom`/
   of human-hidden text and comments before reduction (`dom.StripHidden`, `dom.Text`
   skip-hidden); and (c) image beacons `![](url)` are defanged to inert text so an
   auto-rendering host can't be turned into a zero-click exfiltration channel
-  (`emit.DefangImages`). `llms.txt` is reframed as untrusted host-authored content, not
+  (`emit.DefangImages`, which matches brackets as a Markdown parser does and escapes
+  the `![` where the two could disagree; inline images only). `llms.txt` is reframed as untrusted host-authored content, not
   a "curated AI guide." Framing is **defense-in-depth**: it makes the trust boundary
   explicit but cannot force a host model to honor it, and unblink is not the
   decision-maker for `click`/`submit_form`/`interact` — human-in-the-loop on sensitive
@@ -440,7 +441,11 @@ Dependency direction: `page` → capability packages (`fetch`/`ratelimit`/`dom`/
     property that matters is unchanged and tested: no `<` that came from page
     text is ever unescaped, in the body or the title, so a host that renders the
     Markdown builds no element or autolink from it. Code spans and blocks stay
-    verbatim.
+    verbatim. The converter writes attributes out as they are, so `literalText`
+    escapes those itself before rendering: link and image titles and `alt`
+    (backslashes, `<`, character references, line breaks). A `|` in one of them,
+    or in a code span, is `\|` in a table row, where a bare one ends the cell and
+    turns the cut-off half back into markup.
   - **Tables are Markdown tables.** `emit` enables the converter's GFM table
     plugin (minimal padding, empty rows dropped): a data table is a header row
     and a line per row, where it used to be one run of cell text
