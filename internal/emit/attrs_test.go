@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/emit"
+	"github.com/ChristopherDavenport/unblink/internal/emit"
 )
 
 // A page cannot turn an attribute, its title or a code span into live markup:

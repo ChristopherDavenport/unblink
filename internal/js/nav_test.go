@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // A one-shot render records a location.href assignment to a different document as a

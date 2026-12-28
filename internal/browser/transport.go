@@ -12,8 +12,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/fetch"
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/fetch"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // guardedTransport implements js.Transport for in-page JavaScript requests

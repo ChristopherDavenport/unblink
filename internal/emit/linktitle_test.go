@@ -7,8 +7,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/christopherdavenport/unblink/internal/emit"
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/emit"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 var linkTitle = regexp.MustCompile(`(?s)^\[text\]\(https://x\.test/a(?: "(.*)")?\)\n$`)

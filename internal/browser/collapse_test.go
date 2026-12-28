@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
 )
 
 // ssrProse is n paragraphs of server-rendered text, ~150 bytes each.

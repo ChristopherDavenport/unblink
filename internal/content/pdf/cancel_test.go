@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/content/pdf"
+	"github.com/ChristopherDavenport/unblink/internal/content/pdf"
 )
 
 // buildPDF assembles a classic-xref PDF from object bodies (object i+1 is

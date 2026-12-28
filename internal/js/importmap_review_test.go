@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // Regression tests for the import map review: when the map is acquired, its CSP

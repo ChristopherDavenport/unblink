@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // renderAt renders pageHTML with an explicit page URL and env, so tests can probe

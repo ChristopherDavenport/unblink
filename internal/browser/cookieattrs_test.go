@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
-	"github.com/christopherdavenport/unblink/internal/page"
-	"github.com/christopherdavenport/unblink/internal/session"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/session"
 )
 
 func cookieSession(t *testing.T) *browser.Browser {

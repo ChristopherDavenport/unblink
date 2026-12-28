@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/page"
-	"github.com/christopherdavenport/unblink/internal/robots"
-	"github.com/christopherdavenport/unblink/internal/search"
-	"github.com/christopherdavenport/unblink/internal/sitemap"
+	"github.com/ChristopherDavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/robots"
+	"github.com/ChristopherDavenport/unblink/internal/search"
+	"github.com/ChristopherDavenport/unblink/internal/sitemap"
 )
 
 // Discovery bounds for the map tool. maxURLs/maxDepth are caller-tunable up to a

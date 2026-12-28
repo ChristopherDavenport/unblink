@@ -75,15 +75,15 @@ Before tagging:
 
 Tag and push (`git tag vX.Y.Z && git push origin vX.Y.Z`), then verify:
 
-3. **Smoke-test `go install`** from a clean module cache — the module path is
-   lowercase (`github.com/christopherdavenport/unblink`) even though the GitHub
-   repo is mixed-case, so confirm the canonical command resolves and that the
-   mixed-case path fails with the expected go.mod mismatch:
+3. **Smoke-test `go install`** from a clean module cache — the module path has
+   the GitHub account's capitals (`github.com/ChristopherDavenport/unblink`), and
+   Go compares it case-sensitively, so confirm the canonical command resolves:
    ```sh
    GOTOOLCHAIN=auto GOPROXY=https://proxy.golang.org,direct \
-     go install github.com/christopherdavenport/unblink/cmd/unblink@latest
+     go install github.com/ChristopherDavenport/unblink/cmd/unblink@latest
    ```
-   Keep every install snippet in the README lowercase-only.
+   Keep the capitals in every install snippet. Only the `ghcr.io/` image names
+   are lowercase, because Docker requires it.
 4. **Smoke-test the image**:
    `docker run -i --rm ghcr.io/christopherdavenport/unblink:X.Y.Z --version`.
 5. **Check the registry**:

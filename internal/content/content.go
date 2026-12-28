@@ -16,10 +16,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/christopherdavenport/unblink/internal/content/feed"
-	img "github.com/christopherdavenport/unblink/internal/content/image"
-	"github.com/christopherdavenport/unblink/internal/content/pdf"
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/content/feed"
+	img "github.com/ChristopherDavenport/unblink/internal/content/image"
+	"github.com/ChristopherDavenport/unblink/internal/content/pdf"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // Render converts a non-HTML page into Markdown in place, setting p.Markdown and

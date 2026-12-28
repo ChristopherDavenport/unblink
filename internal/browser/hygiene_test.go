@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
 )
 
 // TestSessionStorageOriginPartitioned proves the Same-Origin Policy for Web

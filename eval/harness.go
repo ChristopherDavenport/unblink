@@ -19,10 +19,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
-	"github.com/christopherdavenport/unblink/internal/dom"
-	"github.com/christopherdavenport/unblink/internal/mcpserver"
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/dom"
+	"github.com/ChristopherDavenport/unblink/internal/mcpserver"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // --- case / step / scorer model ---

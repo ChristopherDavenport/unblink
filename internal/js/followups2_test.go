@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // document.forms (and any HTMLCollection) answers by id and name.

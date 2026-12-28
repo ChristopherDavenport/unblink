@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
-	"github.com/christopherdavenport/unblink/internal/fetch"
-	"github.com/christopherdavenport/unblink/internal/session"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/fetch"
+	"github.com/ChristopherDavenport/unblink/internal/session"
 )
 
 func serveDynamicHTML(t *testing.T, body func(r *http.Request) string) *httptest.Server {

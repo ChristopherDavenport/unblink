@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/webext"
+	"github.com/ChristopherDavenport/unblink/internal/webext"
 )
 
 func TestLoadDir(t *testing.T) {

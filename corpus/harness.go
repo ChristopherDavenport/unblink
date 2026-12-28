@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
-	"github.com/christopherdavenport/unblink/internal/fetch"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/fetch"
 )
 
 // defaultDir is where `make corpus-capture` writes; override with CORPUS_DIR.

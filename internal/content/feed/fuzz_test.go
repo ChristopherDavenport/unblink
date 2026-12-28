@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/content/feed"
+	"github.com/ChristopherDavenport/unblink/internal/content/feed"
 )
 
 // FuzzConvert hammers the feed converter with malformed input. A feed body is

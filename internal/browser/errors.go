@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"net"
 
-	"github.com/christopherdavenport/unblink/internal/session"
-	"github.com/christopherdavenport/unblink/internal/tokens"
+	"github.com/ChristopherDavenport/unblink/internal/session"
+	"github.com/ChristopherDavenport/unblink/internal/tokens"
 )
 
 // ErrorCode classifies a browser error so the MCP layer (and the calling agent)

@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"sync/atomic"
 
-	"github.com/christopherdavenport/unblink/internal/webext"
+	"github.com/ChristopherDavenport/unblink/internal/webext"
 )
 
 // reqTypeKey tags a request context with the declarativeNetRequest resource type of the

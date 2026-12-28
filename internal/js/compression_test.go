@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // compressGo compresses data in format with the stdlib, for feeding page JS.

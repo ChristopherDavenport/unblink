@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/fetch"
-	"github.com/christopherdavenport/unblink/internal/js"
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/fetch"
+	"github.com/ChristopherDavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // Config carries a session's injected credentials. All of it is pinned to a single

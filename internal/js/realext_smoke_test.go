@@ -12,8 +12,8 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/christopherdavenport/unblink/internal/js"
-	"github.com/christopherdavenport/unblink/internal/webext"
+	"github.com/ChristopherDavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/webext"
 )
 
 // smokeTransport returns 200 for every request and records the URLs it was asked for, so

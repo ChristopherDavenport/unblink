@@ -3,8 +3,8 @@ package browser
 import (
 	"context"
 
-	"github.com/christopherdavenport/unblink/internal/fetch"
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/fetch"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // Markdown content negotiation (--prefer-markdown, ADR 0021). A read can always

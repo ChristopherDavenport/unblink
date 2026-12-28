@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/content/pdf"
+	"github.com/ChristopherDavenport/unblink/internal/content/pdf"
 )
 
 // FuzzConvert hammers the PDF extractor with malformed input. dslipak/pdf is

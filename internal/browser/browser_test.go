@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
 )
 
 // TestRenderSecFetchAndIsolation drives the whole pipeline to confirm PR-1's two

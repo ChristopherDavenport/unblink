@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/robots"
+	"github.com/ChristopherDavenport/unblink/internal/robots"
 )
 
 func TestParseGroupsAndStarGroup(t *testing.T) {

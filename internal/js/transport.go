@@ -6,7 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/christopherdavenport/unblink/internal/webext"
+	"github.com/ChristopherDavenport/unblink/internal/webext"
 )
 
 // Transport performs HTTP requests on behalf of page JavaScript — external

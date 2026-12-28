@@ -3,6 +3,17 @@
 All notable changes are recorded here. Earlier history lives in the phase log of
 [docs/architecture.md](docs/architecture.md).
 
+## Unreleased
+
+### Changed
+
+- **The module path is now `github.com/ChristopherDavenport/unblink`**, with the
+  capitals of the GitHub account. It was declared in lowercase, so installing by
+  the repository's real name failed with a go.mod path mismatch. Install with
+  `go install github.com/ChristopherDavenport/unblink/cmd/unblink@latest`; the
+  lowercase path only works for v0.29.1 and earlier, pinned by version. Docker
+  image names stay lowercase, as registries require.
+
 ## v0.29.1 — 2026-12-27
 
 ### Security

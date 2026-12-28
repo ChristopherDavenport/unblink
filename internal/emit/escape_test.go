@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/emit"
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/emit"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 func md(t *testing.T, title, html string) string {

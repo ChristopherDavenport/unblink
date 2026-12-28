@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // The provable-idle fast path (ADR 0004) closes the settle as soon as no

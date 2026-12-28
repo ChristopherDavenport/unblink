@@ -3,7 +3,7 @@ package browser
 import (
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 func TestClassify(t *testing.T) {

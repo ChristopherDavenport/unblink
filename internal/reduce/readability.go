@@ -11,8 +11,8 @@ import (
 	readability "codeberg.org/readeck/go-readability/v2"
 	"golang.org/x/net/html"
 
-	"github.com/christopherdavenport/unblink/internal/dom"
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/dom"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // Article extracts the main readable content of p.Doc into p.Article.

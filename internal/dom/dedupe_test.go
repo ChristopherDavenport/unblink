@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/dom"
+	"github.com/ChristopherDavenport/unblink/internal/dom"
 )
 
 // navBlock builds a link-dense block big enough to qualify for duplicate

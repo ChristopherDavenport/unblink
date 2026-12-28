@@ -3,7 +3,7 @@ package robots_test
 import (
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/robots"
+	"github.com/ChristopherDavenport/unblink/internal/robots"
 )
 
 // FuzzParse feeds arbitrary bytes to the robots.txt parser and exercises the

@@ -7,8 +7,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
-	"github.com/christopherdavenport/unblink/internal/session"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/session"
 )
 
 // authArg describes credentials for a session or a one-shot request. A secret may

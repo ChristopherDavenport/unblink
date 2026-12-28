@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/christopherdavenport/unblink/corpus"
+	"github.com/ChristopherDavenport/unblink/corpus"
 )
 
 // The corpus comparison (`make corpus-compare`): unblink and Charlotte read the

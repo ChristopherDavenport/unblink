@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
 )
 
 // runawayAfterClick arms, on click, a callback that starts spinning only after

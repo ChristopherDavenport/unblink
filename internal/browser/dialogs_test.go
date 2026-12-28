@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
 )
 
 const dialogPage = `<html><body><main><h1>Items</h1><ul><li id="item">Old report</li></ul><p id="name"></p>

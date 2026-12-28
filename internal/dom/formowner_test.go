@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // A form-associated custom element stamped with page.FormOwnerAttr belongs to the

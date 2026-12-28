@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/christopherdavenport/unblink/corpus"
+	"github.com/ChristopherDavenport/unblink/corpus"
 )
 
 // charlotteRunner drives Charlotte against the replay proxy. Charlotte has no

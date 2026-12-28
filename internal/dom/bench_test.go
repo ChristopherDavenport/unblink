@@ -8,8 +8,8 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/christopherdavenport/unblink/internal/dom"
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/dom"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // controlHeavyHTML builds a large document dense with interactive controls —

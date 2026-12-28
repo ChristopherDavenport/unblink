@@ -3,7 +3,7 @@ package tokens_test
 import (
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/tokens"
+	"github.com/ChristopherDavenport/unblink/internal/tokens"
 )
 
 // FuzzPaginateCursor checks pagination invariants over arbitrary content and

@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
-	"github.com/christopherdavenport/unblink/internal/tokens"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/tokens"
 )
 
 // This file is the reusable scorer library. Every scorer returns a score in

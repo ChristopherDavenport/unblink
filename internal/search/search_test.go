@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/search"
+	"github.com/ChristopherDavenport/unblink/internal/search"
 )
 
 func TestSearXNGSearch(t *testing.T) {

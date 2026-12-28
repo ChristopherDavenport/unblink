@@ -1,6 +1,6 @@
 package js
 
-import "github.com/christopherdavenport/unblink/internal/webext"
+import "github.com/ChristopherDavenport/unblink/internal/webext"
 
 // Content scripts: an extension's JS/CSS injected into pages matching its patterns.
 // unblink runs them in the page's world (one JS global, with the chrome API added —

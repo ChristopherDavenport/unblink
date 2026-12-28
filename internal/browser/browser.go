@@ -21,17 +21,17 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/christopherdavenport/unblink/internal/content"
-	"github.com/christopherdavenport/unblink/internal/dom"
-	"github.com/christopherdavenport/unblink/internal/emit"
-	"github.com/christopherdavenport/unblink/internal/fetch"
-	"github.com/christopherdavenport/unblink/internal/js"
-	"github.com/christopherdavenport/unblink/internal/page"
-	"github.com/christopherdavenport/unblink/internal/ratelimit"
-	"github.com/christopherdavenport/unblink/internal/reduce"
-	"github.com/christopherdavenport/unblink/internal/search"
-	"github.com/christopherdavenport/unblink/internal/session"
-	"github.com/christopherdavenport/unblink/internal/tokens"
+	"github.com/ChristopherDavenport/unblink/internal/content"
+	"github.com/ChristopherDavenport/unblink/internal/dom"
+	"github.com/ChristopherDavenport/unblink/internal/emit"
+	"github.com/ChristopherDavenport/unblink/internal/fetch"
+	"github.com/ChristopherDavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/ratelimit"
+	"github.com/ChristopherDavenport/unblink/internal/reduce"
+	"github.com/ChristopherDavenport/unblink/internal/search"
+	"github.com/ChristopherDavenport/unblink/internal/session"
+	"github.com/ChristopherDavenport/unblink/internal/tokens"
 )
 
 // Defaults for the orchestrator.

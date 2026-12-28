@@ -3,7 +3,7 @@ package browser_test
 import (
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
 )
 
 const fixtureExt = "../webext/testdata/adblock-mini"

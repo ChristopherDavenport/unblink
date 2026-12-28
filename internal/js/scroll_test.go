@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // feedTransport serves /items?page=N as a short list after a delay, so each load

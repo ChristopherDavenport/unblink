@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // dispatchKey fires a keyboard interaction through the live context, optionally

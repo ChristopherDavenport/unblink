@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 func TestEventBubbling(t *testing.T) {

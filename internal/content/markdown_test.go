@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // A Markdown body passes through unfenced, with line endings normalised and the

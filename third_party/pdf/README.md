@@ -9,6 +9,6 @@ A fourth patch adds cooperative cancellation (`NewReaderContext`): the new
 file `cancel.go` plus marked hunks in `read.go` and `page.go` (ADR
 Amendment 3).
 Imported as a plain package of the unblink module
-(`github.com/christopherdavenport/unblink/third_party/pdf`); a `replace`
+(`github.com/ChristopherDavenport/unblink/third_party/pdf`); a `replace`
 directive would break `go install <module>@version`. Upstream license
 (BSD-3, Go Authors) retained in LICENSE.

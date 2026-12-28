@@ -1,4 +1,4 @@
-// This is a SEPARATE module (not part of the root github.com/christopherdavenport/unblink
+// This is a SEPARATE module (not part of the root github.com/ChristopherDavenport/unblink
 // module) so its dependencies — chromedp for the raw-Chromium baseline and
 // tiktoken-go for the offline BPE token meter — never touch the published
 // binary's go.mod. Nested modules are invisible to the root's `go ./...`
@@ -8,14 +8,14 @@
 // package the corpus comparison scores with (corpus_*.go, build tag `corpus`,
 // `make corpus-compare`). The dependency points this way only: the replace lives
 // in a module nobody installs, and the root go.mod knows nothing of this one.
-module github.com/christopherdavenport/unblink/scripts/membench
+module github.com/ChristopherDavenport/unblink/scripts/membench
 
 go 1.27.0
 
 toolchain go1.27.4
 
 require (
-	github.com/christopherdavenport/unblink v0.0.0
+	github.com/ChristopherDavenport/unblink v0.0.0
 	github.com/chromedp/chromedp v0.11.2
 	github.com/pkoukk/tiktoken-go v0.1.8
 	github.com/pkoukk/tiktoken-go-loader v0.0.2
@@ -68,4 +68,4 @@ require (
 	golang.org/x/time v0.16.0 // indirect
 )
 
-replace github.com/christopherdavenport/unblink => ../..
+replace github.com/ChristopherDavenport/unblink => ../..

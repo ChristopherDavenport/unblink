@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
-	"github.com/christopherdavenport/unblink/internal/session"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/session"
 )
 
 const gateRobots = "User-agent: *\nDisallow: /private\nAllow: /private/public\nDisallow: /*?debug=\n" +

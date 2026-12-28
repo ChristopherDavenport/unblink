@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/christopherdavenport/unblink/internal/js"
+	"github.com/ChristopherDavenport/unblink/internal/js"
 )
 
 // bucket is where a subtest (or a whole non-running test) lands. Only bucketFix is

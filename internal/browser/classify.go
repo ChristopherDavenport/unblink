@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/christopherdavenport/unblink/internal/page"
+	"github.com/ChristopherDavenport/unblink/internal/page"
 )
 
 // classify determines the content Kind of a fetched body from its Content-Type,

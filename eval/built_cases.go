@@ -5,7 +5,7 @@ package eval
 import (
 	"time"
 
-	"github.com/christopherdavenport/unblink/internal/browser"
+	"github.com/ChristopherDavenport/unblink/internal/browser"
 )
 
 // builtJS is the browser configuration every built-fixture case renders with:
