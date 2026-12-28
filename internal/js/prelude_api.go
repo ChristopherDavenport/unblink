@@ -486,6 +486,16 @@ const preludeAPIJS = `
   window.File.prototype = Object.create(window.Blob.prototype);
   window.File.prototype.constructor = window.File;
 
+  // Object URLs: Go keeps the bytes (bloburl.go), so fetch, XHR, <script src> and
+  // import() of one are all answered there. Anything that is not a Blob (a
+  // MediaSource) gets a URL that resolves to nothing.
+  var blobURL = window.__unblinkBlobURL;
+  delete window.__unblinkBlobURL;
+  window.URL.createObjectURL = function (obj) {
+    return obj instanceof window.Blob ? blobURL.create(bytesToArrayBuffer(obj.__bytes), obj.type) : blobURL.create();
+  };
+  window.URL.revokeObjectURL = function (url) { blobURL.revoke(String(url)); };
+
   window.FormData = function (form) {
     this.__e = []; // ordered [name, string|File] pairs
     if (form && form.tagName === 'FORM' && form.elements) {

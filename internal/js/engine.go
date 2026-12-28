@@ -298,6 +298,12 @@ func (e *Engine) Render(ctx context.Context, doc *html.Node, base *url.URL, env 
 		return ctx.Err()
 	}
 
+	// Page-JS network lives as long as the render: whatever is still in flight or
+	// queued when it returns (preloads the page never imported, beacons) has nobody
+	// left to read it, so it is cancelled here rather than when ctx happens to end.
+	netCtx, stopNet := context.WithCancel(ctx)
+	defer stopNet()
+
 	budget := e.timeout
 	if env.Timeout > 0 {
 		budget = env.Timeout
@@ -335,7 +341,7 @@ func (e *Engine) Render(ctx context.Context, doc *html.Node, base *url.URL, env 
 			b = e.prepare(vm, loop)
 		}
 		clockOffset := b.installClock(vm, env.ClockStart)
-		b.bind(doc, base, env.Transport, env.Cookies, env.Storage, env.SessionStorage, ctx, budget)
+		b.bind(doc, base, env.Transport, env.Cookies, env.Storage, env.SessionStorage, netCtx, budget)
 		b.allowCrossOrigin = env.AllowCrossOrigin
 		b.sriEnabled = !env.DisableSRI
 		b.respHeaders = env.ResponseHeaders

@@ -280,6 +280,9 @@ type bridge struct {
 	// bypass the transport, so they never count toward NetRequests or the budget.
 	assets *assetCache
 
+	// blobs holds the page's URL.createObjectURL registrations (bloburl.go).
+	blobs blobStore
+
 	// extHost is the engine-lifetime WebExtension state (declarativeNetRequest network
 	// rules in Phase 1), shared read-only across renders. nil when no extension is
 	// loaded. The subrequest network gate (blockingTransport) is wired from it.
@@ -527,6 +530,7 @@ func (b *bridge) install() {
 	b.installDynamicImport()
 	b.installSubtle()
 	b.installURL()
+	b.installBlobURLs()
 	b.installEncoding()
 	b.installCompression()
 	b.installIsolationGlobals()

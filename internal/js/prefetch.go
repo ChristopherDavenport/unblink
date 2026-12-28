@@ -107,6 +107,10 @@ func (b *bridge) warmConcurrent(urls []string) {
 		go func() {
 			defer wg.Done()
 			for j := range queue {
+				if b.ctx.Err() != nil { // the render is over: drop the rest of the queue
+					close(j.e.done)
+					continue
+				}
 				ctx, cancel := context.WithTimeout(scriptCtx(b.ctx), b.reqTimeout)
 				res, err := b.scriptDo(ctx, j.url)
 				cancel()

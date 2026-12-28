@@ -1202,8 +1202,7 @@ const preludeJS = `
     u.__u = r; u.__sp = null;
     return u;
   };
-  window.URL.createObjectURL = function () { return 'blob:unblink'; };
-  window.URL.revokeObjectURL = function () {};
+  // createObjectURL/revokeObjectURL are installed with Blob (prelude_api.go).
 
   // document.write / writeln: append-mode. Post-parse write() must not blow the
   // document away (the destructive spec behavior); appending the parsed markup

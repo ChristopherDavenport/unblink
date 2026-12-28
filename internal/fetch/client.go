@@ -27,6 +27,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/andybalholm/brotli"
 	"golang.org/x/net/html/charset"
@@ -575,7 +576,14 @@ func (c *Client) roundTrip(req *http.Request) (int, string, http.Header, []byte,
 			slog.Debug("fetch: redirect refused by policy", "method", req.Method, "url", redactURL(req.URL), "err", lastErr.Error())
 			return 0, "", nil, nil, nil, nil, fmt.Errorf("fetch: %s %s: %w", req.Method, redactURL(req.URL), lastErr)
 		}
-		slog.Warn("fetch error", "method", req.Method, "url", redactURL(req.URL), "err", lastErr.Error())
+		// A cancelled context is the caller giving up (a render that settled with
+		// preloads in flight, an XHR abort, a client that dropped the call), not a
+		// failure of the fetch: it is no warning. A deadline is still one.
+		level := slog.LevelWarn
+		if errors.Is(ctx.Err(), context.Canceled) {
+			level = slog.LevelDebug
+		}
+		slog.Log(ctx, level, "fetch error", "method", req.Method, "url", redactURL(req.URL), "err", lastErr.Error())
 		return 0, "", nil, nil, nil, nil, fmt.Errorf("fetch: %s %s: %w", req.Method, redactURL(req.URL), lastErr)
 	}
 	defer resp.Body.Close()
@@ -606,13 +614,7 @@ func (c *Client) roundTrip(req *http.Request) (int, string, http.Header, []byte,
 	ct := resp.Header.Get("Content-Type")
 	body := raw
 	if isTextualResponse(ct, raw) {
-		if r, cerr := charset.NewReader(bytes.NewReader(raw), ct); cerr == nil {
-			if b, rerr := io.ReadAll(r); rerr == nil {
-				body = b
-			}
-		}
-		// On any charset error, keep the raw bytes rather than failing the fetch on
-		// a charset quirk.
+		body = decodeText(raw, ct)
 	}
 	slog.Debug("fetch", "method", req.Method, "url", redactURL(req.URL), "status", resp.StatusCode, "bytes", len(body), "dur", time.Since(start))
 	return resp.StatusCode, reasonPhrase(resp), resp.Header, body, raw, resp.Request.URL, nil
@@ -807,6 +809,35 @@ func backoffDelay(attempt int, resp *http.Response) time.Duration {
 		d = 5 * time.Second
 	}
 	return d + rand.N(d/5) // up to +20% jitter
+}
+
+// decodeText transcodes a textual body to UTF-8. The encoding is what the BOM,
+// the Content-Type or a <meta> declares, else what the content looks like.
+//
+// charset.DetermineEncoding judges an undeclared body by its first 1024 bytes and
+// falls back to windows-1252 when they are pure ASCII. That is the normal shape
+// of a minified bundle or an API response served without a charset, whose first
+// non-ASCII character comes much later: decoded as windows-1252 its strings turn
+// to mojibake, and a non-ASCII identifier becomes a syntax error that takes the
+// whole script down. So the fallback is only taken for a body that is not valid
+// UTF-8 as a whole; text in a legacy encoding practically never is. (The library
+// does not tell the fallback from a <meta> naming windows-1252, so a page that is
+// UTF-8 throughout but mislabels itself that way is read as UTF-8 too.)
+//
+// On any charset error the raw bytes are kept rather than failing the fetch.
+func decodeText(raw []byte, contentType string) []byte {
+	if _, name, certain := charset.DetermineEncoding(raw, contentType); !certain && name == "windows-1252" && utf8.Valid(raw) {
+		return raw
+	}
+	r, err := charset.NewReader(bytes.NewReader(raw), contentType)
+	if err != nil {
+		return raw
+	}
+	b, err := io.ReadAll(r)
+	if err != nil {
+		return raw
+	}
+	return b
 }
 
 // isTextualResponse reports whether a response body should be charset-decoded to
