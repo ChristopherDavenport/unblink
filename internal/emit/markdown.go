@@ -29,7 +29,9 @@ import (
 // documented safe for concurrent use (internally mutex-guarded); per-call
 // options like WithDomain are passed to ConvertString, not baked in here.
 var mdConverter = converter.NewConverter(
-	converter.WithPlugins(base.NewBasePlugin(), commonmark.NewCommonmarkPlugin(),
+	converter.WithPlugins(base.NewBasePlugin(),
+		// Keep the blank line between lists without inserting an HTML comment.
+		commonmark.NewCommonmarkPlugin(commonmark.WithListEndComment(false)),
 		table.NewTablePlugin(
 			table.WithSkipEmptyRows(true),
 			table.WithCellPaddingBehavior(table.CellPaddingBehaviorMinimal),
