@@ -332,3 +332,45 @@ func TestExtractHashIDStability(t *testing.T) {
 		t.Error("renamed control kept its id")
 	}
 }
+
+func TestInlineTextRecords(t *testing.T) {
+	for _, tc := range []struct{ markup, want string }{
+		{`<strong>debit</strong>s, “<em>proper</em> account”.`, "debits, “proper account”."},
+		{`<a href="/r">consent orde</a><a href="/r">r</a>`, "consent order"},
+		{`<a href="/a">Docs</a><a href="/b">Blog</a>`, "Docs Blog"},
+		{`<span>Jan</span><span>Mar</span>`, "Jan Mar"},
+		{`<span>日</span><span>本語</span> <code><span>foo</span><span>bar</span></code>`, "日本語 foobar"},
+		{`<table><tr><td>1</td><td>2</td></tr></table>`, "1 2"},
+		{`one<script>{"x":1}</script>two`, `one {"x":1} two`},
+		{`<div>First</div><div>Second<br>line</div>`, "First Second line"},
+	} {
+		doc := parseDoc(t, "<article>"+tc.markup+"</article>")
+		var before, after bytes.Buffer
+		_ = html.Render(&before, doc)
+		rows, _, err := dom.Records(doc, "", map[string]dom.FieldSpec{"text": {Selector: "article"}}, 1)
+		_ = html.Render(&after, doc)
+		if before.String() != after.String() {
+			t.Errorf("extraction modified the DOM for %s", tc.markup)
+		}
+		if err != nil || len(rows) != 1 || rows[0]["text"] != tc.want {
+			t.Errorf("%s: got %v, %v, want %q", tc.markup, rows, err, tc.want)
+		}
+	}
+}
+
+func TestFindAcrossInlineMarkup(t *testing.T) {
+	doc := parseDoc(t, `<h1>Bankin<em>g</em></h1>
+		<p>Use the <b>proper</b>
+		<a href="/guide">account</a>, then <i>continue</i>.</p>
+		<h2>More</h2><div>another proper account</div>
+		<p>proper</p><p>account</p><script>proper account</script>`)
+	hits := dom.Find(doc, "PROPER account", 5)
+	if len(hits) != 2 || hits[0].Index != 0 || hits[1].Index != 1 ||
+		hits[0].HeadingPath != "Banking" || hits[1].HeadingPath != "Banking > More" ||
+		hits[0].Snippet != "Use the proper account, then continue." {
+		t.Fatalf("hits: %+v", hits)
+	}
+	if hits := dom.Find(doc, "proper", 1); len(hits) != 1 || hits[0].Snippet != "Use the proper account, then continue." {
+		t.Errorf("limited hits: %+v", hits)
+	}
+}

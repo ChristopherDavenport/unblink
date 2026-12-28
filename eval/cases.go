@@ -993,6 +993,16 @@ func cases() []Case {
 			MustPass: true,
 		},
 		{
+			Name: "find-across-inline-markup",
+			Host: frameworkHost(`<h1>Bankin<em>g</em></h1><p>Use the <b>proper</b> <a href="/guide">account</a>, then continue.</p>`, nil),
+			Steps: []Step{
+				{Tool: "find", Path: "/", Args: map[string]any{"query": "proper account"}},
+			},
+			Scorers:  []Scorer{FindHit(0, "Use the proper account, then continue.", "Banking", 1)},
+			Floor:    1,
+			MustPass: true,
+		},
+		{
 			Name: "read-pagination-continuity",
 			Host: htmlHost(fxLongread),
 			Steps: []Step{

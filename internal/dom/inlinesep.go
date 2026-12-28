@@ -34,7 +34,8 @@ import (
 //     is written cell after cell, and touching buttons are separate controls;
 //   - not digit-to-digit (a number rendered digit group by digit group), not
 //     before closing or after opening punctuation, and not after a lone letter
-//     (a drop cap, or a word animated letter by letter).
+//     (a drop cap, or a word animated letter by letter), or before a final
+//     lowercase letter in a continuation of the same link.
 //
 // Callers must pass a tree they own (a reduce clone): it inserts text nodes.
 func SeparateInlineSiblings(root *html.Node) {
@@ -55,39 +56,58 @@ func separateInline(n *html.Node, flattened bool) {
 		return
 	}
 	childFlattened := flattened || (n.Type == html.ElementNode && flattensLists(n))
-	var prev *html.Node // previous element sibling carrying text, with no text node since
+	var prev *html.Node
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		switch c.Type {
-		case html.TextNode:
-			if c.Data != "" {
-				prev = nil
-			}
-			continue
-		case html.ElementNode:
-		default:
-			continue
+		if c.Type == html.ElementNode {
+			separateInline(c, childFlattened)
 		}
-		separateInline(c, childFlattened)
-		if !sepInline(c) && (!childFlattened || !isList(c)) {
-			prev = nil
-			continue
+		var space bool
+		prev, space = inlineBoundary(prev, c, childFlattened)
+		if space {
+			n.InsertBefore(&html.Node{Type: html.TextNode, Data: " "}, c)
 		}
-		first, ok := firstTextRune(c)
-		if !ok {
-			continue // empty element (an icon): look through it
-		}
-		if prev != nil {
-			last, _ := lastTextRune(prev)
-			// Table cells are always separate pieces, whatever they hold, and
-			// so are buttons: a control is never one digit group of a number
-			// ("19.1.9" and "19.1.10" on two version-bar buttons).
-			cells := isCell(prev) && isCell(c) || isButton(prev) && isButton(c)
-			if cells || (needsSpace(last, first) && !loneLetter(prev)) {
-				n.InsertBefore(&html.Node{Type: html.TextNode, Data: " "}, c)
-			}
-		}
-		prev = c
 	}
+}
+
+// inlineBoundary returns the last text-bearing inline sibling and whether
+// c needs a space before it. Extraction uses the same rule without editing
+// the page's shared tree.
+func inlineBoundary(prev, c *html.Node, flattened bool) (*html.Node, bool) {
+	switch c.Type {
+	case html.TextNode:
+		if c.Data != "" {
+			return nil, false
+		}
+		return prev, false
+	case html.ElementNode:
+	default:
+		return prev, false
+	}
+	if !sepInline(c) && (!flattened || !isList(c)) {
+		return nil, false
+	}
+	// Avoid walking a nested chain of single children at every depth.
+	if prev == nil {
+		return c, false
+	}
+	first, ok := firstTextRune(c)
+	if !ok {
+		return prev, false // look through empty icons
+	}
+	last, ok := lastTextRune(prev)
+	if !ok {
+		return c, false
+	}
+	// Cells and buttons stay separate even when their labels are digits.
+	if isCell(prev) && isCell(c) || isButton(prev) && isButton(c) {
+		return c, true
+	}
+	// A link can resume for the final letter of a word after a style change.
+	if prev.Data == "a" && c.Data == "a" && unicode.IsLower(first) &&
+		loneLetter(c) && attr(prev, "href") == attr(c, "href") {
+		return c, false
+	}
+	return c, needsSpace(last, first) && !loneLetter(prev)
 }
 
 // needsSpace decides from the two runes that would touch.

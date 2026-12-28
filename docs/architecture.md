@@ -431,7 +431,12 @@ Dependency direction: `page` → capability packages (`fetch`/`ratelimit`/`dom`/
     animation). A class-gated variant (only inside `flex`/`grid` containers) was
     measured and rejected: it fixed fewer joins and cannot run after readability,
     which strips classes. Runs on the reduce clone in `Full`, the main-region
-    fallback and the extracted article.
+    fallback and the extracted article. Adjacent links to the same destination
+    can also split a word before its final lowercase letter (`orde` + `r`).
+    `extract`, collection text and `find` use the same spacing rule in a
+    read-only walk of the shared DOM. Each run ends at a block boundary.
+    `find` returns the first match in each run, so a phrase and its snippet
+    can span inline markup while staying within the paragraph.
   - **Page text is literal in Markdown, by backslash (`internal/emit/escape.go`).**
     The converter wrote a text `<`/`>` as `&lt;`/`&gt;`, so link text
     `<svelte:window>` reached the agent as `&lt;svelte:window&gt;`, and a literal
