@@ -421,8 +421,7 @@ func jsonModuleCJS(src []byte) (string, error) {
 // module registry), exports become module.exports, import.meta is bound to the
 // wrapper's importMetaParam, and a dynamic import() becomes an __unblinkImport()
 // call (the async registry loader) rather than a synchronous require — so a lazy
-// chunk is fetched when the page calls import(), never at load. The regex fix for
-// shorthand-hyphen regex classes is applied later, at compile time (compileCached).
+// chunk is fetched when the page calls import(), never at load.
 //
 // This is esbuild.Transform, which has no filesystem access; do not replace it with
 // esbuild.Build (see runModules).

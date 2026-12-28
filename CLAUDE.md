@@ -434,14 +434,9 @@ not `doFetch`).
   CI gate. The ranked roadmap it feeds is `docs/wpt-compatibility.md` — headline
   findings: HTML tree-construction is already strong (html/syntax 0.944), the top
   content-fidelity gaps are the URL parser and TextDecoder/TextEncoder — but those figures predate the 2026-11-27 re-measurement in that doc: a missing `Element.insertAdjacentText` crashed testharness.js's result rendering, hiding ~37k subtests as timeouts, so compare PASS counts across runs, not the older ratios); 0017 is the
-  `[\s-…]` regex-class rewrite (goja rejects a valid-ECMAScript `-` after a
-  `\s`/`\d`/`\w` shorthand — the camelCase/slugify idiom — with "invalid character
-  class range", aborting the whole script/module; `fixClassRangeHyphen` in
-  `internal/js/regexfix.go` escapes the hyphen before compile at compileCached +
-  classicProgram — value-preserving in every JS context, odd-backslash guard for the
-  real `[\\s-z]` range; a targeted goja workaround, not a regex-compat layer — upstream
-  goja accepts the idiom as of the 2026-11-25 pin, so the rewrite is now redundant but
-  retained, see the ADR's dated note); 0018 is
+  `[\s-…]` regex-class source rewrite, superseded and removed (goja compiles the
+  idiom itself, and the inserted `\-` is a syntax error under the `u` flag — do not
+  rewrite page source textually); 0018 is
   the per-render module-instance registry (`internal/js/moduleregistry.go`) giving
   dynamic `import()` browser module-map semantics — each resolved URL fetched +
   esbuild-CJS-transformed + evaluated once, its live namespace shared across
