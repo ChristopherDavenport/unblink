@@ -163,3 +163,17 @@ func TestMarkdownListInsideLink(t *testing.T) {
 		t.Errorf("list items glued inside the link:\n%s", p.Markdown)
 	}
 }
+
+func TestMarkdownAdjacentLists(t *testing.T) {
+	p := &page.Page{Article: &page.Article{
+		ContentHTML: `<ul><li>Spring</li></ul><ul><li>Summer</li></ul>` +
+			`<p><code>&lt;!--THE END--&gt;</code></p>`,
+	}}
+	if err := emit.Markdown(p); err != nil {
+		t.Fatal(err)
+	}
+	// Leave a blank line between the lists and keep the literal comment in code.
+	if want := "- Spring\n\n- Summer\n\n`<!--THE END-->`\n"; p.Markdown != want {
+		t.Errorf("Markdown = %q, want %q", p.Markdown, want)
+	}
+}

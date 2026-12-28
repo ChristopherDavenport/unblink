@@ -446,6 +446,8 @@ Dependency direction: `page` → capability packages (`fetch`/`ratelimit`/`dom`/
     (backslashes, `<`, character references, line breaks). A `|` in one of them,
     or in a code span, is `\|` in a table row, where a bare one ends the cell and
     turns the cut-off half back into markup.
+  - **Adjacent lists** keep a blank line between them. The converter's list-end
+    comment is disabled so it adds no text of its own between lists.
   - **Tables are Markdown tables.** `emit` enables the converter's GFM table
     plugin (minimal padding, empty rows dropped): a data table is a header row
     and a line per row, where it used to be one run of cell text

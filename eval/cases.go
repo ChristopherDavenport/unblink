@@ -803,6 +803,7 @@ const (
 	fxCollapse   = "../testdata/render_collapse.input.html"
 	fxLongread   = "corpus/longread.input.html"
 	fxJunky      = "corpus/junky.input.html"
+	fxLists      = "corpus/adjacent-lists.input.html"
 	fxJSON       = "corpus/data.input.json"
 	fxText       = "corpus/note.input.txt"
 	fxFeed       = "corpus/feed.input.xml"
@@ -904,6 +905,19 @@ func cases() []Case {
 				TokenBudget(0, 6000),
 			},
 			Floor:    0.95,
+			MustPass: true,
+		},
+		{
+			Name: "read-adjacent-lists",
+			Host: htmlHost(fxLists),
+			Steps: []Step{
+				{Tool: "read", Path: "/", Args: map[string]any{"mode": "full", "render": false}},
+			},
+			Scorers: []Scorer{
+				Recall(0, "Spring planting", "Summer harvest"),
+				NoJunk(0, "<!--THE END-->"),
+			},
+			Floor:    1,
 			MustPass: true,
 		},
 		{
