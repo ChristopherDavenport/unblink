@@ -1033,23 +1033,17 @@ func setAbs(n *html.Node, key string, base *url.URL) {
 // collapsedText returns the concatenated descendant text of n with runs of
 // whitespace collapsed to single spaces.
 func collapsedText(n *html.Node) string {
-	if n == nil {
-		return ""
-	}
-	var sb strings.Builder
-	var walk func(*html.Node)
-	walk = func(nd *html.Node) {
-		if nd.Type == html.TextNode {
-			sb.WriteString(nd.Data)
-			sb.WriteByte(' ')
-			return
+	var out strings.Builder
+	walkTextRuns(n, false, func(text string, _ int) bool {
+		if text != "" {
+			if out.Len() > 0 {
+				out.WriteByte(' ')
+			}
+			out.WriteString(text)
 		}
-		for c := nd.FirstChild; c != nil; c = c.NextSibling {
-			walk(c)
-		}
-	}
-	walk(n)
-	return strings.Join(strings.Fields(sb.String()), " ")
+		return true
+	})
+	return out.String()
 }
 
 func resolveURL(base *url.URL, ref string) string {

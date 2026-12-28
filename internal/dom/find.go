@@ -22,7 +22,7 @@ type Hit struct {
 // up to maxHits matches, each with a snippet and the heading path under which it
 // appears. Script, style, and head content are skipped.
 func Find(doc *html.Node, query string, maxHits int) []Hit {
-	q := strings.ToLower(strings.TrimSpace(query))
+	q := strings.ToLower(collapseSpace(query))
 	if doc == nil || q == "" {
 		return nil
 	}
@@ -33,46 +33,29 @@ func Find(doc *html.Node, query string, maxHits int) []Hit {
 	var hits []Hit
 	var stack []page.Heading // current heading path, innermost last
 
-	var walk func(n *html.Node)
-	walk = func(n *html.Node) {
-		if len(hits) >= maxHits {
-			return
-		}
-		switch n.Type {
-		case html.ElementNode:
-			switch n.Data {
-			case "script", "style", "head", "noscript", "template":
-				return
+	walkTextRuns(doc, true, func(text string, lvl int) bool {
+		if lvl > 0 {
+			for len(stack) > 0 && stack[len(stack)-1].Level >= lvl {
+				stack = stack[:len(stack)-1]
 			}
-			if lvl := headingLevel(n.Data); lvl > 0 {
-				for len(stack) > 0 && stack[len(stack)-1].Level >= lvl {
-					stack = stack[:len(stack)-1]
-				}
-				stack = append(stack, page.Heading{Level: lvl, Text: collapsedText(n)})
-			}
-		case html.TextNode:
-			lower, back := findLower(n.Data)
-			if i := strings.Index(lower, q); i >= 0 {
-				start, qlen := i, len(q)
-				if back != nil {
-					// Lowercasing shifted byte offsets (non-ASCII / invalid UTF-8):
-					// map the match back to offsets valid in the original text.
-					start = back[i]
-					qlen = back[i+len(q)] - start
-				}
-				hits = append(hits, Hit{
-					Snippet:     snippet(n.Data, start, qlen),
-					HeadingPath: headingPath(stack),
-					Index:       len(hits),
-				})
-				return
-			}
+			stack = append(stack, page.Heading{Level: lvl, Text: text})
 		}
-		for c := n.FirstChild; c != nil && len(hits) < maxHits; c = c.NextSibling {
-			walk(c)
+		lower, back := findLower(text)
+		if i := strings.Index(lower, q); i >= 0 {
+			start, qlen := i, len(q)
+			if back != nil {
+				// Map the lowercase match back to offsets in the original text.
+				start = back[i]
+				qlen = back[i+len(q)] - start
+			}
+			hits = append(hits, Hit{
+				Snippet:     snippet(text, start, qlen),
+				HeadingPath: headingPath(stack),
+				Index:       len(hits),
+			})
 		}
-	}
-	walk(doc)
+		return len(hits) < maxHits
+	})
 	return hits
 }
 

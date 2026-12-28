@@ -34,6 +34,8 @@ func TestSeparateInlineSiblings(t *testing.T) {
 		{"grid labels", `<div><span>Jan</span><span>Mar</span><span>May</span></div>`, "Jan Mar May"},
 		{"number then title in a link", `<a href="/x"><span>01</span><span>Getting Started</span></a>`, "01 Getting Started"},
 		{"adjacent links", `<nav><a href="/a">Docs</a><a href="/b">Blog</a></nav>`, "Docs Blog"},
+		{"continued link", `<a href="/a">consent orde</a><a href="/a">r</a>`, "consent order"},
+		{"different links", `<a href="/a">Index</a><a href="/b">x</a>`, "Index x"},
 		{"through an empty icon", `<p><span>v5</span><span class="icon"></span><span>latest</span></p>`, "v5 latest"},
 		{"after closing punctuation", `<p><span>Size:</span><span>large</span></p>`, "Size: large"},
 		{"custom elements", `<div><x-tag>new</x-tag><x-tag>beta</x-tag></div>`, "new beta"},
