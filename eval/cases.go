@@ -254,6 +254,43 @@ document.getElementById('start').addEventListener('click', function () {
 	}
 }
 
+func successfulFormHost() Host {
+	return func() (http.Handler, error) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, successfulFormFixture)
+		})
+		mux.HandleFunc("POST /filters", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, "invalid fixture request", http.StatusBadRequest)
+				return
+			}
+			values := r.PostForm["filter"]
+			outcome := "fixture incorrect payload"
+			if len(values) == 1 && values[0] == "" && !r.PostForm.Has("blocked") {
+				switch ops := r.PostForm["op"]; {
+				case len(ops) == 0:
+					outcome = "fixture empty default"
+				case len(ops) == 1 && ops[0] == "Clear":
+					outcome = "fixture clear selected"
+				}
+			}
+			_, _ = fmt.Fprintf(w, "<!doctype html><title>%s</title><p>%s</p>", outcome, outcome)
+		})
+		return mux, nil
+	}
+}
+
+const successfulFormFixture = `<!doctype html><title>Filter fixture</title>
+<form id="tools" action="/filters" method="post">
+<label>Filter <select name="filter"><option value="" selected>Choose one</option></select></label>
+<input name="blocked" value="skip" disabled>
+<input name="op" type="submit" value="Apply" id="apply">
+<button name="op" value="Clear" id="clear">Clear</button>
+</form>`
+
 // signupFormHost serves a script-rendered signup form that grows as it is
 // filled: the plan select and the submit button render only after the email
 // field gets input, on a timer like a framework re-render.
@@ -1003,6 +1040,23 @@ func cases() []Case {
 				Recall(0, "alpha-sentinel"),
 			},
 			Floor:    0.9,
+			MustPass: true,
+		},
+		{
+			Name: "submit-successful-form-controls",
+			Host: successfulFormHost(),
+			Steps: []Step{
+				{Tool: "session", Args: map[string]any{"action": "new", "session": "forms"}},
+				{Tool: "browse", Path: "/", Args: map[string]any{"session": "forms"}},
+				{Tool: "submit_form", Args: map[string]any{"session": "forms", "form": "tools"}},
+				{Tool: "browse", Path: "/", Args: map[string]any{"session": "forms"}},
+				{Tool: "submit_form", Args: map[string]any{"session": "forms", "form": "tools", "submitter": "#clear"}},
+			},
+			Scorers: []Scorer{
+				SessionTitle(2, "fixture empty default"),
+				SessionTitle(4, "fixture clear selected"),
+			},
+			Floor:    1,
 			MustPass: true,
 		},
 		{

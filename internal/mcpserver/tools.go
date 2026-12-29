@@ -310,11 +310,12 @@ func (s *Server) handleClick(ctx context.Context, _ *mcp.CallToolRequest, args c
 // --- submit_form ---
 
 type submitArgs struct {
-	Session string            `json:"session" jsonschema:"the session to submit within (required)"`
-	Form    string            `json:"form,omitempty" jsonschema:"form id, name, or index; optional when the page has one form"`
-	Values  map[string]string `json:"values,omitempty" jsonschema:"field name -> value, merged over the form's defaults"`
-	Files   []fileArg         `json:"files,omitempty" jsonschema:"files to upload (multipart/form-data); content is supplied inline, never read from disk"`
-	Render  *bool             `json:"render,omitempty" jsonschema:"run the result page's JavaScript before summarizing — on by default; set false to skip. Ignored under --disable-js"`
+	Submitter string            `json:"submitter,omitempty" jsonschema:"optional enabled submit control name or selector from forms"`
+	Session   string            `json:"session" jsonschema:"the session to submit within (required)"`
+	Form      string            `json:"form,omitempty" jsonschema:"form id, name, or index; optional when the page has one form"`
+	Values    map[string]string `json:"values,omitempty" jsonschema:"field name -> value, merged over the form's defaults"`
+	Files     []fileArg         `json:"files,omitempty" jsonschema:"files to upload (multipart/form-data); content is supplied inline, never read from disk"`
+	Render    *bool             `json:"render,omitempty" jsonschema:"run the result page's JavaScript before summarizing — on by default; set false to skip. Ignored under --disable-js"`
 }
 
 // fileArg is one inline file for a multipart form submission. Exactly one of
@@ -377,7 +378,7 @@ func (s *Server) handleSubmit(ctx context.Context, _ *mcp.CallToolRequest, args 
 	if err != nil {
 		return errorResult(&browser.Error{Code: browser.ErrBadInput, Message: err.Error()}), browser.BrowseResult{}, nil
 	}
-	r, err := s.browser.Submit(ctx, args.Session, args.Form, args.Values, files, renderDefault(args.Render))
+	r, err := s.browser.SubmitWithSubmitter(ctx, args.Session, args.Form, args.Submitter, args.Values, files, renderDefault(args.Render))
 	if err != nil {
 		return errorResult(err), browser.BrowseResult{}, nil
 	}

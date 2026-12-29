@@ -265,6 +265,10 @@ type Field struct {
 	// Selector is a stable CSS selector the interact tool accepts, the same kind
 	// controls returns. Empty for hidden inputs.
 	Selector string `json:"selector,omitempty"`
+	// SubmitValues holds successful default entries, including an explicit empty string.
+	SubmitValues []string `json:"-"`
+	// SubmitOverrides is set for buttons that override the form's request target or encoding.
+	SubmitOverrides bool `json:"-"`
 }
 
 // Control is a non-anchor interactive element an agent can drive via the interact

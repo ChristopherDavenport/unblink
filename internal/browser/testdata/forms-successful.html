@@ -1,0 +1,43 @@
+<!doctype html>
+<form id="filters" action="/post" method="post">
+  <input name="note" value="">
+  <input name="repeat" value="one"><input name="repeat" value="two">
+  <input name="blocked" disabled value="no">
+  <fieldset disabled>
+    <legend><input name="legend" value="kept"></legend>
+    <legend><input name="second_legend" value="no"></legend>
+    <input name="fieldset_child" value="no">
+    <input type="submit" name="blocked_action" id="blocked-action" value="Blocked">
+  </fieldset>
+  <select name="explicit"><option value="" selected>Choose one</option></select>
+  <select name="implicit"><option value="">Select one</option></select>
+  <select name="absent"><option>Display text</option></select>
+  <select name="some" multiple>
+    <option value="one" selected>First</option>
+    <optgroup label="Unavailable" disabled><option selected value="disabled">Unavailable</option></optgroup>
+    <option value="" selected>Blank</option>
+  </select>
+  <select name="none" multiple><option value="">Blank</option></select>
+  <select name="disabled_option"><option value="disabled" disabled selected>Unavailable</option><option value="enabled">Available</option></select>
+  <select name="size_two" size="2"><option value="normal">Available</option></select>
+  <input type="checkbox" name="default_check" checked>
+  <input type="checkbox" name="empty_check" value="" checked>
+  <input type="checkbox" name="unchecked" value="no">
+  <input type="checkbox" name="aria_only" value="no" aria-checked="true">
+  <input type="submit" name="op" value="Apply" id="apply">
+  <input type="submit" name="op" value="Apply" id="duplicate" disabled>
+  <button name="op" value="Clear" id="clear">Clear</button>
+  <button name="reset" type="reset" value="no">Reset</button>
+  <input type="reset" name="reset_input" value="no">
+  <button name="ordinary" type="button" value="no">Ordinary</button>
+  <input name="image_pick" type="image" id="image">
+  <button name="ambiguous" value="Same">First</button>
+  <button name="ambiguous" value="Same">Second</button>
+  <button name="alternate" formaction="/elsewhere" id="alternate" value="Elsewhere">Alternate</button>
+  <input type="file" name="disabled_file" disabled>
+  <input name="foreign_field" value="no" form="other">
+</form>
+<button name="outside" id="outside" value="" form="filters">Outside</button>
+<form id="other" action="/post" method="post">
+  <input type="submit" name="other_action" value="Other" id="other-action">
+</form>
