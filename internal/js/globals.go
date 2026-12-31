@@ -76,7 +76,8 @@ func (b *bridge) installGlobals(win *goja.Object) {
 	_ = nav.Set("language", "en-US")
 	_ = nav.Set("languages", []string{"en-US", "en"})
 	_ = nav.Set("platform", "Linux x86_64")
-	_ = nav.Set("cookieEnabled", b.cookies != nil)
+	// The page's cookie jar is bound after the runtime is prepared.
+	b.defineGetter(nav, "cookieEnabled", func() goja.Value { return vm.ToValue(b.cookies != nil) })
 	_ = nav.Set("onLine", true)
 	_ = nav.Set("hardwareConcurrency", 4)
 	_ = nav.Set("maxTouchPoints", 0)

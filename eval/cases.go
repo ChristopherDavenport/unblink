@@ -1454,6 +1454,22 @@ func cases() []Case {
 			MustPass: true,
 		},
 		{
+			// Pages that check for cookie support should see the jar on both read paths.
+			Name: "js-cookie-enabled",
+			Host: frameworkHost(`<!doctype html><body><p id="result">Enable cookies</p>
+<script>
+if (navigator.cookieEnabled === true) document.getElementById("result").textContent = "Cookies available";
+</script></body>`, nil),
+			Browser: []browser.Option{browser.WithJS(2 * time.Second)},
+			Steps: []Step{
+				{Tool: "read", Path: "/", Args: map[string]any{"mode": "full", "render": true}},
+				{Tool: "read", Path: "/session", Args: map[string]any{"mode": "full", "render": true, "session": "s"}},
+			},
+			Scorers:  []Scorer{Recall(0, "Cookies available"), Recall(1, "Cookies available")},
+			Floor:    1,
+			MustPass: true,
+		},
+		{
 			// One page exercising every Phase-21 tier-1 API cluster; each cluster that
 			// works appends an api-N-ok marker. The MCP-level regression net.
 			Name:    "js-api-smoke",
