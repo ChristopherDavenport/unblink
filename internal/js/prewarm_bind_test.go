@@ -41,6 +41,7 @@ const pageStateProbe = `<html><head></head><body><div id="out">x</div><script>
   put('storeproto', Object.prototype.toString.call(localStorage));
   localStorage.setItem('k', 'stored');
   put('store', localStorage.getItem('k'));
+  put('cookieEnabled', navigator.cookieEnabled);
   put('cookie', document.cookie);
   put('html', document.documentElement === document.querySelector('html'));
   put('parent', document.documentElement.parentNode === document);
@@ -87,7 +88,7 @@ func waitPoolFull(t testing.TB, eng *js.Engine) {
 	}
 }
 
-func renderProbe(t *testing.T, eng *js.Engine, store poolStore) string {
+func renderProbe(t *testing.T, eng *js.Engine, store poolStore, jar js.CookieJar) string {
 	t.Helper()
 	doc, err := html.Parse(strings.NewReader(pageStateProbe))
 	if err != nil {
@@ -95,7 +96,7 @@ func renderProbe(t *testing.T, eng *js.Engine, store poolStore) string {
 	}
 	base, _ := url.Parse("https://example.com/dir/page?q=1")
 	tr := &stubTransport{routes: map[string]string{"/api": "FETCHED-OK"}}
-	if err := eng.Render(context.Background(), doc, base, js.Env{Transport: tr, Storage: store, SessionStorage: poolStore{}}); err != nil {
+	if err := eng.Render(context.Background(), doc, base, js.Env{Transport: tr, Storage: store, SessionStorage: poolStore{}, Cookies: jar}); err != nil {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
@@ -123,8 +124,9 @@ func TestPooledRuntimeIsBoundToItsPage(t *testing.T) {
 	time.Sleep(1600 * time.Millisecond)
 
 	coldStore, pooledStore := poolStore{}, poolStore{}
-	want := renderProbe(t, cold, coldStore)
-	got := renderProbe(t, pooled, pooledStore)
+	jar := &stubCookies{store: map[string]string{}}
+	want := renderProbe(t, cold, coldStore, jar)
+	got := renderProbe(t, pooled, pooledStore, jar)
 	if got != want {
 		t.Errorf("pooled runtime saw different page state\n cold:   %s\n pooled: %s", want, got)
 	}
@@ -133,7 +135,7 @@ func TestPooledRuntimeIsBoundToItsPage(t *testing.T) {
 		"winorigin=https://example.com", "docurl=https://example.com/dir/page?q=1", "secure=true", "histlen=1",
 		"now=true", "origin_age=true", "navstart=true", "naventry=https://example.com/dir/page?q=1",
 		"hooks=undefined/undefined", "storeproto=[object Storage]", "store=stored", "html=true", "parent=true",
-		"swscope=https://example.com/", "fetch=FETCHED-OK", "late=ran",
+		"cookieEnabled=true", "swscope=https://example.com/", "fetch=FETCHED-OK", "late=ran",
 	} {
 		if !strings.Contains(got, frag) {
 			t.Errorf("pooled render missing %q in: %s", frag, got)
@@ -141,6 +143,9 @@ func TestPooledRuntimeIsBoundToItsPage(t *testing.T) {
 	}
 	if pooledStore["k"] != "stored" {
 		t.Errorf("localStorage write did not reach the page's store: %v", pooledStore)
+	}
+	if out := renderProbe(t, pooled, poolStore{}, nil); !strings.Contains(out, "cookieEnabled=false") {
+		t.Errorf("render without a cookie jar: %s", out)
 	}
 }
 
