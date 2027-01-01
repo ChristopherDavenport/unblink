@@ -21,7 +21,7 @@ jobs:
       - name: vet
         run: make vet
       - name: lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v2.15.0
       # The MCP registry rejects a description over 100 characters, and the
